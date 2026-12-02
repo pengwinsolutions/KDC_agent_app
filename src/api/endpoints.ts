@@ -5,7 +5,7 @@
 import { Platform } from 'react-native';
 import { api, API_CONFIG } from './client';
 import * as live from './live';
-import type { AgentNotification, AgentProfile, Booking, BookingStatus, Delivery, Envelope, FailureReason } from '../domain/types';
+import type { AgentNotification, AgentProfile, Booking, BookingStatus, Delivery, Envelope, FailureReason, SupportTicket, TicketDetail, AgentCash } from '../domain/types';
 
 const demo = {
   Auth: {
@@ -23,6 +23,7 @@ const demo = {
         app_id: 'com.kdcplus.agent',
       }),
     unregisterDevice: (): Promise<Envelope> => Promise.resolve({ code: 0 }),
+    cash: () => api.get<AgentCash>('secure/cash'),
     deleteAccount: () => api.post('secure/account/delete', {}),
   },
   Bookings: {
@@ -30,7 +31,7 @@ const demo = {
     past: () => api.post<Booking[]>('secure/bookings/past', {}),
     details: (bookingId: string) => api.post<Booking>('secure/bookingdetails', { booking_id: bookingId }),
     /** Uses the numeric id, as the spec's API does. */
-    setStatus: (id: number, status: BookingStatus, otp?: string) =>
+    setStatus: (id: number, status: BookingStatus, otp?: string, _reason?: string) =>
       api.post<Booking>('secure/booking/status/change', { booking_id: id, status, ...(otp ? { otp } : null) }),
     addPatients: (id: number, patients: { full_name: string; gender: string; dob: string; patient_mobile: string }[]) =>
       api.post<Booking>(`secure/booking/patient/${id}`, { patients }),
@@ -60,9 +61,15 @@ const demo = {
   },
   Notifications: {
     page: (n: number) => api.post<{ data: AgentNotification[]; current_page: number; last_page: number }>(`secure/notifications/${n}`, {}),
+    unreadCount: () => api.get<{ unread: number }>('secure/notifications/unread-count'),
+    markRead: (id: number) => api.post<{ unread: number }>(`secure/notifications/read/${id}`, {}),
+    readAll: () => api.post<{ unread: number }>('secure/notifications/read-all', {}),
   },
   Help: {
     request: (subject: string, reason: string) => api.post('secure/help/request', { subject, reason }),
+    tickets: (n = 1) => api.get<{ data: SupportTicket[]; current_page: number; last_page: number }>(`secure/help/tickets?page=${n}`),
+    ticket: (code: string) => api.get<TicketDetail>(`secure/help/tickets/${code}`),
+    reply: (code: string, text: string) => api.post<TicketDetail>(`secure/help/tickets/${code}/reply`, { text }),
   },
   Cms: {
     page: (path: string) => api.get<{ data: { title: string; updated: string; sections: { heading: string; body: string }[] } }>(`cms/${path}`),

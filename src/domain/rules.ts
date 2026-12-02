@@ -147,13 +147,17 @@ export interface PatientRef {
   samples: { sample_id: string; color: string }[];
   otherId?: number;
   addedByAgent?: boolean;
+  /** Live: the tubes this person's own tests need; absent, the booking's tubes apply. */
+  labSamples?: LabSample[];
+  /** Live: this person needs a urine sample. */
+  urine?: boolean;
 }
 
 /** Primary user first (when they are a patient), then everyone in `others`. */
 export function patientsOf(b: Booking): PatientRef[] {
   const list: PatientRef[] = [];
   if (b.self_flag === 1) {
-    list.push({ key: 'user-primary', name: b.user.name, dob: b.user.dob, gender: b.user.gender, samples: b.user.samples ?? [] });
+    list.push({ key: 'user-primary', name: b.user.name, dob: b.user.dob, gender: b.user.gender, samples: b.user.samples ?? [], ...needsOf(b.user) });
   }
   for (const o of b.others ?? []) list.push(otherRef(o));
   return list;
@@ -169,11 +173,27 @@ function otherRef(o: OtherPatient): PatientRef {
     samples: o.samples ?? [],
     otherId: o.id,
     addedByAgent: o.added_by_agent === 1,
+    ...needsOf(o),
   };
 }
 
-export const isPatientDone = (p: PatientRef, justCollected?: Set<string>) =>
-  p.samples.some((s) => String(s.sample_id ?? '').trim() !== '') || Boolean(justCollected?.has(p.key));
+function needsOf(x: { lab_samples?: LabSample[]; urine_sample_flag?: 0 | 1 }): Pick<PatientRef, 'labSamples' | 'urine'> {
+  return x.lab_samples ? { labSamples: x.lab_samples, urine: x.urine_sample_flag === 1 } : {};
+}
+
+/**
+ * Done once samples are in (or the sample screen just reported them). When the
+ * person's own tubes are known (live), every one of them needs a sample.
+ */
+export function isPatientDone(p: PatientRef, justCollected?: Set<string>): boolean {
+  if (justCollected?.has(p.key)) return true;
+  const has = (color: string) => p.samples.some((s) => s.color === color && String(s.sample_id ?? '').trim() !== '');
+  if (p.labSamples) {
+    const needed = [...p.labSamples.map((s) => s.sample_color), ...(p.urine ? ['urine'] : [])];
+    return needed.length ? needed.every(has) : p.samples.some((s) => String(s.sample_id ?? '').trim() !== '');
+  }
+  return p.samples.some((s) => String(s.sample_id ?? '').trim() !== '');
+}
 
 /* ----------------------------------------------------------- Cash due */
 
@@ -222,25 +242,36 @@ export interface TubeSlot {
   colourName: string;
 }
 
+const slotOf = (s: LabSample): TubeSlot => ({
+  key: `tube-${s.id}`,
+  color: s.sample_color,
+  name: s.sample_name,
+  code: s.sample_code,
+  colourName: s.sample_color.charAt(0).toUpperCase() + s.sample_color.slice(1),
+});
+const URINE_SLOT: TubeSlot = { key: 'urine', color: 'urine', name: 'Urine', code: 'URN', colourName: 'Sterile container' };
+
 /** Tube slots for a booking, plus Urine when any plan test needs it (spec 4.7). */
 export function tubeSlots(b: Booking, passed?: LabSample[]): TubeSlot[] {
   const source = passed?.length ? passed : b.lab_samples ?? [];
-  const slots: TubeSlot[] = source.map((s) => ({
-    key: `tube-${s.id}`,
-    color: s.sample_color,
-    name: s.sample_name,
-    code: s.sample_code,
-    colourName: s.sample_color.charAt(0).toUpperCase() + s.sample_color.slice(1),
-  }));
+  const slots: TubeSlot[] = source.map(slotOf);
   if (!slots.length) {
     const legacy = b.plan?.plan_tests?.flatMap((t) => t.tests_colors ?? []) ?? [];
     [...new Set(legacy)].forEach((hex, i) => slots.push({ key: `legacy-${i}`, color: hex, name: `Tube ${i + 1}`, colourName: hex }));
   }
-  if (b.plan?.plan_tests?.some((t) => t.urine_sample_flag === 1)) {
-    slots.push({ key: 'urine', color: 'urine', name: 'Urine', code: 'URN', colourName: 'Sterile container' });
-  }
+  if (b.plan?.plan_tests?.some((t) => t.urine_sample_flag === 1)) slots.push(URINE_SLOT);
   return slots;
 }
+
+/** One person's tube slots: their own tubes when known (live), else the booking's. */
+export function patientSlots(b: Booking, p: PatientRef | undefined): TubeSlot[] {
+  if (!p?.labSamples) return tubeSlots(b);
+  return [...p.labSamples.map(slotOf), ...(p.urine ? [URINE_SLOT] : [])];
+}
+
+/** Live: a cash booking completed before its payment was recorded (the payment call failed). It stays active until paid. */
+export const cashToCollect = (b: Pick<Booking, 'booking_status' | 'payment_type' | 'payment_status'>) =>
+  normaliseStatus(b.booking_status) === 'COMPLETED' && String(b.payment_type).toUpperCase() === 'CASH' && Number(b.payment_status) !== 1;
 
 export const testCount = (b: Booking) => b.plan?.plan_tests?.length ?? 0;
 

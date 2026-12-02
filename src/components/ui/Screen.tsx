@@ -101,6 +101,7 @@ export function Screen({
   className = '',
   scrollRef,
   topScrim,
+  statusBackdrop,
   onRefresh,
   refreshing = false,
   onEndReached,
@@ -111,7 +112,14 @@ export function Screen({
   padBottom?: boolean;
   className?: string;
   scrollRef?: React.Ref<any>;
+  /** false: nothing is drawn behind the status bar (full-bleed media such as a call). */
   topScrim?: boolean;
+  /**
+   * The colour (a bg-… class) behind the status bar once the page scrolls, for screens whose own
+   * header runs under the status bar (padTop={false}), e.g. a dark or brand header. Defaults to
+   * the screen background.
+   */
+  statusBackdrop?: string;
   /** Pull-to-refresh on the screen's scroller. */
   onRefresh?: () => void;
   refreshing?: boolean;
@@ -174,10 +182,15 @@ export function Screen({
   const tail = androidTail(padBottom, front.some((n: any) => n?.type?.footerBar), inTabs, scrolls);
   const tailRef = useRef(tail);
   tailRef.current = tail;
-  /* The web blurs content passing under the clock; here the screen's own
-     background fades in over that strip once the page has scrolled. */
-  const scrim = (topScrim ?? padTop) && scrolled && !isSticky(body[0]);
-  const scrimColor = colorValue(background.replace(/^bg-/, '')) ?? '#EBF0F6';
+  /* The status bar is see-through (edge to edge), so the screen paints a solid strip behind it:
+     content scrolling up must never run under the clock and icons. Screens with padding on top
+     keep the strip all the time (it matches the page, so it's invisible until something scrolls
+     under it); screens whose header runs under the status bar show it once they scroll, in the
+     header's colour. A header pinned from the top paints its own. */
+  const backdropClass = (padTop ? background : statusBackdrop ?? background).replace(/^bg-/, '');
+  const backdropColor = colorValue(backdropClass) ?? '#EBF0F6';
+  const scrim = topScrim !== false && !isSticky(body[0]) && (padTop || scrolled);
+  const hairline = padTop && scrolled;
 
   /* A header pinned from the top paints its own safe area, so the scroller
      must not add one above it. */
@@ -230,9 +243,11 @@ export function Screen({
         <View
           pointerEvents="none"
           style={{
-            position: 'absolute', top: 0, left: 0, right: 0, height: DEVICE.safeTop + 14, zIndex: 45,
-            experimental_backgroundImage: `linear-gradient(180deg, ${scrimColor} ${Math.round((DEVICE.safeTop / (DEVICE.safeTop + 14)) * 100)}%, rgba(255,255,255,0) 100%)`,
-          } as any}
+            position: 'absolute', top: 0, left: 0, right: 0, height: DEVICE.safeTop, zIndex: 45,
+            backgroundColor: backdropColor,
+            borderBottomWidth: hairline ? 1 : 0,
+            borderBottomColor: 'rgba(11,31,51,0.07)',
+          }}
         />
       )}
       {front}

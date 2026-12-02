@@ -18,6 +18,7 @@ const PARAMS: Record<string, object> = {
   'booking-details': { bookingId: 'KDC-HC-10421' },
   'delivery-details': { code: 'KDC-PH-7K2M9Q1A' },
   policy: { path: 'privacy-policy', title: 'Privacy Policy' },
+  ticket: { code: 'KDC-ST-000000' },
 };
 
 const Stack = createNativeStackNavigator();
@@ -27,8 +28,8 @@ beforeAll(() => {
   useSession.setState({ token: 'test-token' });
 });
 
-it('registers the 14 screens (spec’s 14 minus the removed wallet, plus delivery details)', () => {
-  expect(SCREENS).toHaveLength(14);
+it('registers the 16 screens (spec’s 14 minus the removed wallet, plus delivery details and support requests)', () => {
+  expect(SCREENS).toHaveLength(16);
 });
 
 async function mount(name: string, params?: object, ms = 900) {
@@ -140,6 +141,27 @@ describe('deliveries', () => {
     expect(t).toContain('Couldn’t deliver: Patient not at home');
     expect(t).toContain('Bring the parcel back to Apollo Pharmacy.');
     expect(t).not.toContain('Mark delivered');
+    await ReactTestRenderer.act(async () => tree.unmount());
+  });
+});
+
+describe('support requests', () => {
+  it('My requests lists a raised request; its thread shows the message and a reply box', async () => {
+    const { Help } = require('../src/api/endpoints') as typeof import('../src/api/endpoints');
+    expect((await Help.request('Payment problem', 'The QR code did not load at the door')).code).toBe(0);
+    const code = (await Help.tickets()).data!.data[0].id;
+
+    let tree = await mount('tickets', undefined, 1500);
+    let t = texts(tree);
+    expect(t).toContain('My requests');
+    expect(t).toContain('Payment problem');
+    expect(t).toContain(code);
+    await ReactTestRenderer.act(async () => tree.unmount());
+
+    tree = await mount('ticket', { code }, 1500);
+    t = texts(tree);
+    expect(t).toContain('The QR code did not load at the door');
+    expect(t).toContain('Send reply');
     await ReactTestRenderer.act(async () => tree.unmount());
   });
 });

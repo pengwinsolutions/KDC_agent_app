@@ -4,7 +4,7 @@ import { Btn, Div, P, Span } from '../primitives/index';
 import { CalendarDays, Clock, MapPin, Users, X } from '../primitives/icons';
 import { Card } from '../ui/Display';
 import type { Booking } from '../../domain/types';
-import { addressLine, formatDate, normaliseStatus, patientCount, resolveTime, statusMeta } from '../../domain/rules';
+import { addressLine, cashToCollect, formatDate, normaliseStatus, patientCount, resolveTime, statusMeta } from '../../domain/rules';
 import { CallIcon, CardAction, DirectionsIcon, openDirections, PaymentChip, StatusPill, TubeChip } from './index';
 import { SlideButton } from './SlideButton';
 
@@ -33,6 +33,8 @@ export function BookingCard({
   const meta = statusMeta(status);
   const past = variant === 'past';
   const count = patientCount(b);
+  // A completed cash booking whose payment wasn't recorded stays active: the slider takes the agent to Collect Cash.
+  const slideLabel = cashToCollect(b) ? 'Slide to collect cash' : meta.slide;
 
   return (
     <Card padded={false} elevation="card" className="overflow-hidden" onClick={past ? onOpen : undefined}>
@@ -70,10 +72,10 @@ export function BookingCard({
         </Div>
       </Div>
 
-      {!past && meta.slide && (
+      {!past && slideLabel && (
         <Div className="border-t border-ink-100 px-4 pb-4 pt-3.5">
           <SlideButton
-            label={meta.slide}
+            label={slideLabel}
             tone={status === 'ONGOING' ? 'purple' : status === 'ONMYWAY' ? 'success' : 'brand'}
             onComplete={() => onSlide?.()}
           />

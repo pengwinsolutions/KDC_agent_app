@@ -5,9 +5,10 @@ import { Btn, Div, P, Span } from '../components/primitives/index';
 import { Banknote, CalendarDays, ChevronDown, ChevronUp, Clock, MapPin, Navigation, Phone, ScanLine, TestTubes, Users, X } from '../components/primitives/icons';
 import { Screen } from '../components/ui/Screen';
 import { ScreenHeader } from '../components/ui/Nav';
+import { PageLoader } from '../components/ui/Loader';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Display';
-import { Banner, Skeleton, StateBlock } from '../components/ui/Feedback';
+import { Banner, StateBlock } from '../components/ui/Feedback';
 import { CallCountdownModal, openDirections, PaymentChip, StatusPill, TubeDot, useCallPatient } from '../components/agent';
 import { ScannerModal } from '../components/agent/Scanner';
 import { useNav, useParams } from '../navigation/navigation';
@@ -15,7 +16,7 @@ import { useFocusFetch } from '../hooks/useFocusFetch';
 import { Bookings, LIVE } from '../api/endpoints';
 import { showToast } from '../store/toast';
 import {
-  addressLine, ageFromDob, cashDuePending, formatDate, isClosed, normaliseStatus, resolveTime, rupee, tubeSlots, type TubeSlot,
+  addressLine, ageFromDob, cashDuePending, formatDate, isClosed, normaliseStatus, patientSlots, patientsOf, resolveTime, rupee, type TubeSlot,
 } from '../domain/rules';
 
 export function BookingDetailsScreen() {
@@ -29,7 +30,8 @@ export function BookingDetailsScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
 
-  const slots = b ? tubeSlots(b) : [];
+  // The tubes scanned here are the booked (first) person's.
+  const slots = b ? patientSlots(b, b.self_flag === 1 ? patientsOf(b)[0] : undefined) : [];
   const closed = b ? isClosed(b.booking_status) : true;
   const status = b ? normaliseStatus(b.booking_status) : '';
   const canScan = b ? status === 'ONGOING' : false;
@@ -81,10 +83,7 @@ export function BookingDetailsScreen() {
           {error ? (
             <StateBlock icon={<X className="h-[26px] w-[26px]" strokeWidth={2.2} />} tone="critical" title="Couldn’t load the booking" body={error} primary={<Button size="md" onClick={() => reload('initial')}>Try again</Button>} />
           ) : (
-            <>
-              <Skeleton className="h-[150px] w-full" rounded={18} />
-              <Skeleton className="h-[220px] w-full" rounded={18} />
-            </>
+            <PageLoader label="Loading booking" />
           )}
         </Div>
       </Screen>

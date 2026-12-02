@@ -1,5 +1,6 @@
 /** Test Details, Add Patient and Sample collection (spec 4.5–4.7, 6). */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { MOBILE_FIELD_MAX, mobileInput } from '../utils/mobileInput';
 import { Animated, View } from 'react-native';
 import { create } from 'zustand';
 import { Btn, Div, P, Span, TextField } from '../components/primitives/index';
@@ -9,9 +10,10 @@ import {
 } from '../components/primitives/icons';
 import { Screen } from '../components/ui/Screen';
 import { ScreenHeader } from '../components/ui/Nav';
+import { PageLoader } from '../components/ui/Loader';
 import { Button, StickyBar } from '../components/ui/Button';
 import { Card } from '../components/ui/Display';
-import { Banner, ModalSheet, Skeleton, StateBlock } from '../components/ui/Feedback';
+import { Banner, ModalSheet, StateBlock } from '../components/ui/Feedback';
 import { ConfirmDialog, openDirections, Shake, StatusPill, TubeDot, useCallPatient } from '../components/agent';
 import { ScannerModal } from '../components/agent/Scanner';
 import { useNav, useParams } from '../navigation/navigation';
@@ -21,7 +23,7 @@ import { showToast } from '../store/toast';
 import type { Booking } from '../domain/types';
 import {
   addressLine, ageFromDob, cashDuePending, dobFromAge, formatDate, isPatientDone, patientsOf, proceedCase, resolveTime, rupee,
-  testCount, tubeColour, tubeSlots, type PatientRef, type TubeSlot,
+  patientSlots, testCount, tubeColour, type PatientRef, type TubeSlot,
 } from '../domain/rules';
 
 /** Patients the sample screen just reported as collected (spec: justCollectedKey). */
@@ -65,10 +67,7 @@ export function TestDetailsScreen() {
     return (
       <Screen>
         <ScreenHeader title="Collection" subtitle={bookingId} />
-        <Div className="gap-3 p-4">
-          <Skeleton className="h-[170px] w-full" rounded={18} />
-          <Skeleton className="h-[260px] w-full" rounded={18} />
-        </Div>
+        <PageLoader label="Loading booking" />
       </Screen>
     );
   }
@@ -345,7 +344,7 @@ function AddPatientSheet({ visible, booking, onClose, onAdded }: { visible: bool
           <TextField value={name} onChangeText={setName} placeholder="As on ID" className={fieldCls(errors.name)} />
         </SheetField>
         <SheetField label="Patient mobile" hint="Reports for this patient go here. Leave blank to use the booking owner’s number." error={errors.mobile}>
-          <TextField value={mobile} keyboardType="number-pad" maxLength={10} onChangeText={(v: string) => setMobile(v.replace(/\D/g, '').slice(0, 10))} placeholder="Optional" className={fieldCls(errors.mobile)} />
+          <TextField value={mobile} keyboardType="number-pad" maxLength={MOBILE_FIELD_MAX} onChangeText={(v: string) => setMobile(mobileInput(v))} placeholder="Optional" className={fieldCls(errors.mobile)} />
         </SheetField>
         <Div className="flex-row gap-3">
           <Div className="flex-1">
@@ -402,7 +401,7 @@ export function SampleScreen() {
   const seeded = useRef(false);
 
   const patient = useMemo(() => (booking ? patientsOf(booking).find((p) => p.key === patientKey) : undefined), [booking, patientKey]);
-  const slots = useMemo(() => (booking ? tubeSlots(booking) : []), [booking]);
+  const slots = useMemo(() => (booking ? patientSlots(booking, patient) : []), [booking, patient]);
 
   useEffect(() => {
     if (!booking || !patient || seeded.current) return;
@@ -424,6 +423,11 @@ export function SampleScreen() {
     const samples = slots.filter((s) => scanned[s.key]).map((s) => ({ color: s.color, sample_id: scanned[s.key] }));
     if (!samples.length) {
       showToast('Scan at least one tube', 'caution');
+      return;
+    }
+    // Live: the lab needs every tube this person's tests need (the server refuses a partial set at completion).
+    if (patient.labSamples && samples.length < slots.length) {
+      showToast(`Scan all ${slots.length} tubes for ${patient.name}`, 'caution');
       return;
     }
     setSubmitting(true);
@@ -451,10 +455,7 @@ export function SampleScreen() {
           {error ? (
             <StateBlock icon={<X className="h-[26px] w-[26px]" strokeWidth={2.2} />} tone="critical" title="Couldn’t load the booking" body={error} />
           ) : (
-            <>
-              <Skeleton className="h-[96px] w-full" rounded={18} />
-              <Skeleton className="h-[280px] w-full" rounded={18} />
-            </>
+            <PageLoader label="Loading booking" />
           )}
         </Div>
       </Screen>

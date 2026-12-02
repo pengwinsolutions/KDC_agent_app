@@ -5,12 +5,13 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { Btn, Div, P, Span, TextField } from '../components/primitives/index';
 import {
   Bell, CalendarDays, CircleAlert, ClipboardCheck, CreditCard, FileText, FlaskConical,
-  Headphones, History, Inbox, LifeBuoy, LogOut, Megaphone, Package, Phone, Receipt, RefreshCw, Send, ShieldCheck, TestTubes, Trash2, X,
+  Headphones, History, Inbox, LifeBuoy, LogOut, Megaphone, Package, Phone, Plus, Receipt, RefreshCw, Send, ShieldCheck, TestTubes, Trash2, Wallet, X,
 } from '../components/primitives/icons';
 import { Screen } from '../components/ui/Screen';
 import { ScreenHeader } from '../components/ui/Nav';
+import { Loader } from '../components/ui/Loader';
 import { Button, StickyBar } from '../components/ui/Button';
-import { Card, Group, ListRow, Segmented } from '../components/ui/Display';
+import { Card, Group, ListRow, Segmented, StatusBadge } from '../components/ui/Display';
 import { Skeleton, StateBlock } from '../components/ui/Feedback';
 import { BookingCard } from '../components/agent/BookingCard';
 import { DeliveryCard } from '../components/agent/DeliveryCard';
@@ -24,16 +25,17 @@ import { resetMockDb } from '../api/mockServer';
 import { endSession } from '../api/client';
 import { useSession } from '../store/session';
 import { showToast } from '../store/toast';
-import { openFromPush, stopPush, useOnPush } from '../notifications/push';
-import type { AgentNotification, AgentService } from '../domain/types';
-import { extractList, hasMorePages, normaliseStatus, relativeTime } from '../domain/rules';
-import { SUPPORT_PHONE } from '../mock-data/seed';
+import { markOpened, openFromPush, stopPush, syncUnread, useOnPush } from '../notifications/push';
+import type { AgentNotification, AgentService, TicketDetail } from '../domain/types';
+import { extractList, hasMorePages, normaliseStatus, relativeTime, rupee } from '../domain/rules';
+import { supportPhone } from '../store/appConfig';
 
 /* ============================================================ Profile */
 
 export function ProfileScreen() {
   const nav = useNav();
   const { data: me } = useFocusFetch(() => Profile.get());
+  const { data: cash } = useFocusFetch(() => Profile.cash());
   const [confirm, setConfirm] = useState<'logout' | 'delete' | 'reset' | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -106,11 +108,32 @@ export function ProfileScreen() {
           </Card>
         ) : null}
 
+        {cash ? (
+          <Card elevation="tile">
+            <Div className="flex-row items-center justify-between gap-3">
+              <Div className="min-w-0 flex-1">
+                <P className="text-caption font-semibold uppercase tracking-[.08em] text-ink-400">Cash in hand</P>
+                <P className="mt-1 font-display text-[26px] font-extrabold tabular-nums text-ink-900">{rupee(cash.cashInHand)}</P>
+              </Div>
+              <Span className="flex-col h-[42px] w-[42px] items-center justify-center rounded-full bg-vital-50">
+                <Wallet className="h-[20px] w-[20px] text-vital-700" strokeWidth={2.1} />
+              </Span>
+            </Div>
+            <P className="mt-2 text-body-sm text-ink-500">
+              Collected {rupee(cash.labCollected)} from lab bookings{cash.codCollected ? ` and ${rupee(cash.codCollected)} on deliveries` : ''} · deposited {rupee(cash.deposited)}
+              {cash.adjusted ? ` · adjusted ${rupee(cash.adjusted)}` : ''}
+            </P>
+            <P className="mt-1 text-caption text-ink-400">
+              {cash.lastDepositAt ? `Last deposit ${ago(String(cash.lastDepositAt))}. ` : ''}Deposit cash with KDC+ operations.
+            </P>
+          </Card>
+        ) : null}
+
         <Group>
           <ListRow
             icon={<History className="h-[18px] w-[18px]" strokeWidth={2.1} />}
             title="History"
-            subtitle={me?.services?.includes('medicine_delivery') ? (me.services.includes('sample_collection') ? 'Past bookings and deliveries' : 'Past deliveries') : 'Completed and rejected bookings'}
+            subtitle={me?.services?.includes('medicine_delivery') ? (me.services.includes('sample_collection') ? 'Past bookings and deliveries' : 'Past deliveries') : LIVE ? 'Completed and cancelled bookings' : 'Completed and rejected bookings'}
             onClick={() => nav.navigate('history')}
             last
           />
@@ -118,11 +141,12 @@ export function ProfileScreen() {
 
         <Group>
           <ListRow icon={<LifeBuoy className="h-[18px] w-[18px]" strokeWidth={2.1} />} title="Get Help" subtitle="Raise a support request" onClick={() => nav.navigate('help')} />
+          <ListRow icon={<Inbox className="h-[18px] w-[18px]" strokeWidth={2.1} />} title="My requests" subtitle="Replies from KDC+ Support" onClick={() => nav.navigate('tickets')} />
           <ListRow
             icon={<Phone className="h-[18px] w-[18px]" strokeWidth={2.1} />}
             title="Call Us"
             subtitle="KDC+ field operations"
-            onClick={() => Linking.openURL(`tel:${SUPPORT_PHONE}`).catch(() => showToast('Couldn’t open the dialer', 'critical'))}
+            onClick={() => Linking.openURL(`tel:${supportPhone()}`).catch(() => showToast('Couldn’t open the dialer', 'critical'))}
             last
           />
         </Group>
@@ -166,6 +190,12 @@ export function ProfileScreen() {
     </Screen>
   );
 }
+
+/** "3d ago", or "just now". */
+const ago = (at: string) => {
+  const r = relativeTime(at);
+  return !r || r === 'just now' ? 'just now' : `${r} ago`;
+};
 
 const SKILLS: Record<AgentService, { label: string; Icon: typeof Package }> = {
   sample_collection: { label: 'Home sample collection', Icon: TestTubes },
@@ -248,14 +278,15 @@ function PastBookings({ both, onTab }: { both: boolean; onTab: (t: WorkTab) => v
         <Div className="mb-4 flex-row gap-2.5">
           <Summary label="Total" value={list.length} tone="text-ink-900" />
           <Summary label="Completed" value={completed} tone="text-vital-700" />
-          <Summary label="Rejected" value={rejected} tone="text-critical-600" />
+          {/* Live: a booking the agent rejects goes back to operations for another agent, so it isn't in their history; cancelled ones (shown as rejected) are. */}
+          <Summary label={LIVE ? 'Cancelled' : 'Rejected'} value={rejected} tone="text-critical-600" />
         </Div>
         {loading ? (
           <Div className="gap-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-[200px] w-full" rounded={18} />)}</Div>
         ) : error ? (
           <StateBlock icon={<X className="h-[26px] w-[26px]" strokeWidth={2.2} />} tone="critical" title="Couldn’t load history" body={error} primary={<Button size="md" onClick={() => reload('initial')}>Try again</Button>} />
         ) : list.length === 0 ? (
-          <StateBlock icon={<ClipboardCheck className="h-[26px] w-[26px]" strokeWidth={2} />} tone="brand" title="No past bookings yet" body="Completed and rejected bookings appear here." />
+          <StateBlock icon={<ClipboardCheck className="h-[26px] w-[26px]" strokeWidth={2} />} tone="brand" title="No past bookings yet" body={LIVE ? 'Completed and cancelled bookings appear here.' : 'Completed and rejected bookings appear here.'} />
         ) : (
           <Grid
             items={list}
@@ -292,6 +323,7 @@ function normaliseNotification(raw: any): AgentNotification {
     image: pick(raw, ['image', 'image_url']),
     booking_id: raw.booking_id ?? raw.data?.booking_id,
     delivery_code: raw.delivery_code,
+    ticket_code: raw.ticket_code,
     target: raw.target ?? raw.data?.type,
     read_flag: read === 1 || read === true || (typeof read === 'string' && read !== '0') ? 1 : 0,
     created_at: String(pick(raw, ['created_at', 'date']) ?? ''),
@@ -305,6 +337,7 @@ function iconFor(type: string) {
   if (t.startsWith('PAY')) return { Icon: CreditCard, bg: 'bg-vital-50', fg: 'text-vital-600' };
   if (t.includes('REPORT') || t.includes('TEST')) return { Icon: FlaskConical, bg: 'bg-caution-50', fg: 'text-caution-700' };
   if (t.includes('BROADCAST')) return { Icon: Megaphone, bg: 'bg-ink-50', fg: 'text-ink-700' };
+  if (t.includes('SUPPORT')) return { Icon: Headphones, bg: 'bg-brand-50', fg: 'text-brand-600' };
   return { Icon: Bell, bg: 'bg-ink-50', fg: 'text-ink-600' };
 }
 
@@ -319,7 +352,8 @@ export function NotificationsScreen() {
   const load = useCallback(async () => {
     setState((s) => (s === 'ready' ? s : 'loading'));
     const r = await Notifications.page(1);
-    useSession.getState().resetUnread();
+    // Opening the inbox reads nothing: the badge follows the server's count.
+    syncUnread();
     if (r.code !== 0) {
       setState('error');
       return;
@@ -337,11 +371,30 @@ export function NotificationsScreen() {
     }, [load]),
   );
 
-  // A push while the inbox is open: show it (opening the inbox marks it read).
+  // A push while the inbox is open: show it.
   const focused = useIsFocused();
   useOnPush(() => {
     if (focused) load();
   });
+
+  const open = (n: AgentNotification) => {
+    if (n.read_flag !== 1) {
+      setItems((cur) => cur.map((c) => (c.id === n.id ? { ...c, read_flag: 1 } : c)));
+      markOpened(n.id);
+    }
+    openFromPush(n);
+  };
+
+  const [markingAll, setMarkingAll] = useState(false);
+  const markAll = async () => {
+    setMarkingAll(true);
+    const r = await Notifications.readAll();
+    setMarkingAll(false);
+    if (r.code !== 0) return showToast(r.message || 'Couldn’t mark them read', 'critical');
+    setItems((cur) => cur.map((c) => ({ ...c, read_flag: 1 })));
+    useSession.getState().setUnread(r.data?.unread ?? 0);
+  };
+  const anyUnread = items.some((n) => n.read_flag !== 1);
 
   const loadMore = async () => {
     if (!more || fetching.current || state !== 'ready') return;
@@ -359,7 +412,16 @@ export function NotificationsScreen() {
 
   return (
     <Screen onEndReached={loadMore} onRefresh={load}>
-      <ScreenHeader title="Notifications" />
+      <ScreenHeader
+        title="Notifications"
+        right={
+          anyUnread ? (
+            <Btn onPress={markingAll ? undefined : markAll} accessibilityLabel="Mark all read" className="tap rounded-chip px-3 py-1.5">
+              <Span className={`text-body-sm font-semibold ${markingAll ? 'text-ink-300' : 'text-brand-700'}`}>Mark all read</Span>
+            </Btn>
+          ) : undefined
+        }
+      />
       <Div className="mx-auto w-full max-w-[720px] px-4 pb-10 pt-3">
         {state === 'loading' ? (
           <Div className="gap-2.5">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-[76px] w-full" rounded={16} />)}</Div>
@@ -379,7 +441,7 @@ export function NotificationsScreen() {
               return (
                 <Btn
                   key={n.id}
-                  onPress={() => openFromPush(n)}
+                  onPress={() => open(n)}
                   className={`tap flex-row items-start gap-3 rounded-tile p-3.5 text-left ${unread ? 'bg-brand-50/70' : 'bg-white shadow-tile'}`}
                 >
                   <Span className={`flex-col h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[11px] ${bg}`}>
@@ -396,7 +458,11 @@ export function NotificationsScreen() {
                 </Btn>
               );
             })}
-            {loadingMore && <P className="py-3 text-center text-caption text-ink-400">Loading…</P>}
+            {loadingMore && (
+              <Div className="py-3">
+                <Loader size="sm" accessibilityLabel="Loading more" />
+              </Div>
+            )}
             {!more && items.length > 20 && <P className="py-3 text-center text-caption text-ink-400">That’s everything</P>}
           </Div>
         )}
@@ -407,7 +473,7 @@ export function NotificationsScreen() {
 
 /* =========================================================== Need Help */
 
-const SUBJECTS = ['Booking issue', 'Payment problem', 'Test results', 'App not working', 'Other'];
+const SUBJECTS = ['Booking issue', 'Delivery issue', 'Payment problem', 'Test results', 'App not working', 'Other'];
 
 export function HelpScreen() {
   const nav = useNav();
@@ -428,7 +494,8 @@ export function HelpScreen() {
     setSending(false);
     if (r.code === 0) {
       showToast('We’ve received your request', 'success');
-      nav.resetTo('home');
+      // Replies arrive on the request: show it in the agent's list.
+      nav.navigate('tickets', { replace: true });
     } else showToast(r.message || 'Couldn’t send your request', 'critical');
   };
 
@@ -505,6 +572,128 @@ export function HelpScreen() {
           Send request
         </Button>
       </StickyBar>
+    </Screen>
+  );
+}
+
+/* ===================================================== My requests */
+
+const TICKET_TONE: Record<string, 'brand' | 'success' | 'caution' | 'neutral'> = { open: 'brand', in_progress: 'brand', waiting: 'caution', resolved: 'success', closed: 'neutral' };
+
+export function TicketsScreen() {
+  const nav = useNav();
+  const { data, loading, error, refreshing, refresh, reload } = useFocusFetch(() => Help.tickets(1));
+  // A reply or status change (support_ticket push): the list updates.
+  useOnPush(reload);
+  const list = data?.data ?? [];
+  return (
+    <Screen onRefresh={refresh} refreshing={refreshing} padBottom={false}>
+      <ScreenHeader title="My requests" subtitle="Support requests and replies" />
+      <Div className="mx-auto w-full max-w-[720px] gap-2.5 px-4 pb-[140px] pt-3">
+        {loading ? (
+          [0, 1, 2].map((i) => <Skeleton key={i} className="h-[76px] w-full" rounded={16} />)
+        ) : error ? (
+          <StateBlock icon={<X className="h-[26px] w-[26px]" strokeWidth={2.2} />} tone="critical" title="Couldn’t load your requests" body={error} primary={<Button size="md" onClick={() => reload('initial')}>Try again</Button>} />
+        ) : list.length === 0 ? (
+          <Div className="mt-8">
+            <StateBlock icon={<Inbox className="h-[26px] w-[26px]" strokeWidth={2} />} tone="brand" title="No requests yet" body="Requests you raise from Get Help, and KDC+ Support’s replies, appear here." />
+          </Div>
+        ) : (
+          list.map((t) => (
+            <Btn key={t.id} onPress={() => nav.navigate('ticket', { params: { code: t.id } })} className="tap rounded-tile bg-white p-3.5 text-left shadow-tile">
+              <Div className="flex-row items-start justify-between gap-3">
+                <P className="min-w-0 flex-1 text-body font-semibold text-ink-900">{t.subject}</P>
+                <StatusBadge tone={TICKET_TONE[t.status] ?? 'neutral'}>{t.statusText}</StatusBadge>
+              </Div>
+              <P className="mt-1 text-caption text-ink-400">
+                {t.id} · updated {relativeTime(String(t.updated)) || '—'}
+              </P>
+            </Btn>
+          ))
+        )}
+      </Div>
+      <StickyBar>
+        <Button icon={<Plus className="h-[17px] w-[17px] text-white" strokeWidth={2.4} />} onClick={() => nav.navigate('help')}>
+          New request
+        </Button>
+      </StickyBar>
+    </Screen>
+  );
+}
+
+export function TicketScreen() {
+  const nav = useNav();
+  const { code } = useParams<'ticket'>();
+  const { data: t, setData, loading, error, refreshing, refresh, reload } = useFocusFetch(() => Help.ticket(code));
+  useOnPush(reload);
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const closed = t?.status === 'closed';
+
+  const send = async () => {
+    if (!text.trim() || sending) return;
+    setSending(true);
+    const r = await Help.reply(code, text);
+    setSending(false);
+    if (r.code === 0 && r.data) {
+      setData(r.data as TicketDetail);
+      setText('');
+    } else showToast(r.message || 'Couldn’t send your reply', 'critical');
+  };
+
+  return (
+    <Screen onRefresh={refresh} refreshing={refreshing} padBottom={false}>
+      <ScreenHeader title={t?.subject ?? 'Support request'} subtitle={code} />
+      <Div className="mx-auto w-full max-w-[720px] gap-3 px-4 pb-[200px] pt-3">
+        {loading ? (
+          [0, 1].map((i) => <Skeleton key={i} className="h-[90px] w-full" rounded={16} />)
+        ) : error || !t ? (
+          <StateBlock icon={<X className="h-[26px] w-[26px]" strokeWidth={2.2} />} tone="critical" title="Couldn’t load this request" body={error ?? ''} primary={<Button size="md" onClick={() => reload('initial')}>Try again</Button>} />
+        ) : (
+          <>
+            <Div className="flex-row items-center gap-2">
+              <StatusBadge tone={TICKET_TONE[t.status] ?? 'neutral'}>{t.statusText}</StatusBadge>
+              <P className="text-caption text-ink-400">{t.category}</P>
+            </Div>
+            {t.thread.map((m) => {
+              const mine = m.from === 'requester';
+              return (
+                <Div key={m.id} className={`max-w-[88%] rounded-tile p-3.5 ${mine ? 'self-end bg-brand-50' : 'self-start bg-white shadow-tile'}`}>
+                  <Div className="flex-row items-center justify-between gap-3">
+                    <P className="text-caption font-semibold text-ink-600">{mine ? 'You' : m.name || 'KDC+ Support'}</P>
+                    <Span className="text-caption text-ink-400">{relativeTime(String(m.at))}</Span>
+                  </Div>
+                  <P className="mt-1 text-body leading-[21px] text-ink-900">{m.text}</P>
+                </Div>
+              );
+            })}
+          </>
+        )}
+      </Div>
+      {t ? (
+        <StickyBar>
+          {closed ? (
+            <Div className="gap-2">
+              <P className="text-center text-body-sm text-ink-500">This request is closed. Raise a new one if you still need help.</P>
+              <Button variant="secondary" onClick={() => nav.navigate('help')}>New request</Button>
+            </Div>
+          ) : (
+            <Div className="gap-2">
+              <TextField
+                multiline
+                value={text}
+                maxLength={2000}
+                onChangeText={(v: string) => setText(v.slice(0, 2000))}
+                placeholder={t.status === 'resolved' ? 'Reply to reopen this request' : 'Write a reply'}
+                className="min-h-[52px] w-full rounded-ctl bg-white px-4 py-3 text-body-lg text-ink-900 placeholder:text-ink-300 ring-1 ring-inset ring-ink-200"
+              />
+              <Button loading={sending} disabled={!text.trim()} icon={<Send className="h-[17px] w-[17px] text-white" strokeWidth={2.2} />} onClick={send}>
+                Send reply
+              </Button>
+            </Div>
+          )}
+        </StickyBar>
+      ) : null}
     </Screen>
   );
 }

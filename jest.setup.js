@@ -24,6 +24,11 @@ jest.mock('react-native-camera-kit', () => {
   return { Camera: View, CameraType: { Back: 'back', Front: 'front' } };
 });
 jest.mock('@react-native-community/netinfo', () => require('@react-native-community/netinfo/jest/netinfo-mock.js'));
+// react-native-loader-kit draws with a native view: a plain View under Jest.
+jest.mock('react-native-loader-kit', () => {
+  const { View } = require('react-native');
+  return { __esModule: true, default: View, LoaderKitView: View };
+});
 jest.mock('react-native-qrcode-svg', () => {
   const { View } = require('react-native');
   return { __esModule: true, default: View };

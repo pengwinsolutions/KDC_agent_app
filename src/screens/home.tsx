@@ -5,6 +5,8 @@ import { Btn, Div, P, Span } from '../components/primitives/index';
 import { Bell, ClipboardCheck, Inbox, Package, User, X } from '../components/primitives/icons';
 import { Screen, DEVICE } from '../components/ui/Screen';
 import { Skeleton, StateBlock } from '../components/ui/Feedback';
+import { Loader } from '../components/ui/Loader';
+import { useOnReconnect } from '../store/connectivity';
 import { Logo } from '../components/ui/Logo';
 import { Button } from '../components/ui/Button';
 import { Segmented } from '../components/ui/Display';
@@ -20,30 +22,41 @@ import { Bookings, Deliveries, LIVE, Profile } from '../api/endpoints';
 import { CodeSheet } from '../components/agent/CodeSheet';
 import { badgeText, useSession } from '../store/session';
 import { showToast } from '../store/toast';
-import { useOnPush } from '../notifications/push';
+import { syncUnread, useOnPush } from '../notifications/push';
 import type { Booking } from '../domain/types';
-import { normaliseStatus } from '../domain/rules';
+import { cashToCollect, normaliseStatus } from '../domain/rules';
 import { profile } from '../mock-data/seed';
 
 export function HomeScreen() {
   const nav = useNav();
   const unread = useSession((s) => s.unread);
-  const { data, loading, refreshing, error, reload, refresh } = useFocusFetch(() => Bookings.active());
+  const { data, loading, refreshing, error, reload, refresh } = useFocusFetch(() => {
+    // The bell follows the server's unread count each time Home comes back into view.
+    syncUnread();
+    return Bookings.active();
+  });
   const bookings = data ?? [];
   // A push (a job assigned or cancelled): the list updates without pulling to refresh.
   useOnPush(reload);
   const { calling, call } = useCallPatient();
   const [rejecting, setRejecting] = useState<Booking | null>(null);
+  const [rejectReason, setRejectReason] = useState<string | null>(null);
   const [busyReject, setBusyReject] = useState(false);
   const [coding, setCoding] = useState<Booking | null>(null);
   const { data: me } = useFocusFetch(() => Profile.get());
   const firstName = (LIVE ? (me?.name ?? '') : profile.name).split(' ')[0];
-  const { tab, setTab, both } = useWorkTab(me, useParams<'home'>()?.tab);
   const deliveriesQ = useFocusFetch(() => Deliveries.active());
   const deliveries = deliveriesQ.data ?? [];
+  // Deliveries still out stay visible even if operations removed the delivery skill meanwhile.
+  const { tab, setTab, both } = useWorkTab(me, useParams<'home'>()?.tab, deliveries.length);
   const reloadDeliveries = deliveriesQ.reload;
   // A delivery assigned or taken away (agent.delivery_assigned / _unassigned): the list updates too.
   useOnPush(reloadDeliveries);
+  // Back online after a drop: both lists catch up without a pull to refresh.
+  useOnReconnect(() => {
+    reload();
+    reloadDeliveries();
+  });
   const delivering = useCallDelivery();
 
   const startCollection = async (code: string) => {
@@ -57,10 +70,17 @@ export function HomeScreen() {
     return null;
   };
 
+  /* Jobs by day: overdue ones (an earlier day, not finished) first, then today's, then later ones.
+     The counts are today's, as the title says. */
+  const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const dayOf = (b: Booking) => String(b.booking_date ?? '').slice(0, 10);
+  const overdue = bookings.filter((b) => dayOf(b) && dayOf(b) < todayKey);
+  const todays = bookings.filter((b) => dayOf(b) === todayKey || !dayOf(b));
+  const later = bookings.filter((b) => dayOf(b) > todayKey);
   const counts = {
-    ACCEPTED: bookings.filter((b) => normaliseStatus(b.booking_status) === 'ACCEPTED').length,
-    ONMYWAY: bookings.filter((b) => normaliseStatus(b.booking_status) === 'ONMYWAY').length,
-    ONGOING: bookings.filter((b) => normaliseStatus(b.booking_status) === 'ONGOING').length,
+    ACCEPTED: todays.filter((b) => normaliseStatus(b.booking_status) === 'ACCEPTED').length,
+    ONMYWAY: todays.filter((b) => normaliseStatus(b.booking_status) === 'ONMYWAY').length,
+    ONGOING: todays.filter((b) => normaliseStatus(b.booking_status) === 'ONGOING').length,
   };
 
   const slide = useCallback(
@@ -80,6 +100,8 @@ export function HomeScreen() {
         await reload();
       } else if (status === 'ONGOING') {
         nav.navigate('test-details', { params: { bookingId: b.booking_id } });
+      } else if (cashToCollect(b)) {
+        nav.navigate('collect-payment', { params: { bookingId: b.booking_id, mode: 'booking', completeAfter: true } });
       }
     },
     [nav, reload],
@@ -88,11 +110,12 @@ export function HomeScreen() {
   const reject = async () => {
     if (!rejecting) return;
     setBusyReject(true);
-    const res = await Bookings.setStatus(rejecting.id, 'REJECTED');
+    const res = await Bookings.setStatus(rejecting.id, 'REJECTED', undefined, rejectReason ?? undefined);
     setBusyReject(false);
     if (res.code === 0) {
       showToast('Booking rejected', 'success');
       setRejecting(null);
+      setRejectReason(null);
       reload();
     } else showToast(res.message || 'Couldn’t reject the booking', 'critical');
   };
@@ -109,7 +132,7 @@ export function HomeScreen() {
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 
   return (
-    <Screen background="bg-canvas" onRefresh={pull} refreshing={onDeliveries ? deliveriesQ.refreshing : refreshing} padTop={false} topScrim>
+    <Screen background="bg-canvas" onRefresh={pull} refreshing={onDeliveries ? deliveriesQ.refreshing : refreshing} padTop={false} topScrim statusBackdrop="bg-white">
       {/* Header */}
       <Div className="bg-white px-5 pb-4" style={{ paddingTop: DEVICE.safeTop + 10 }}>
         <Div className="flex-row items-center justify-between">
@@ -171,9 +194,10 @@ export function HomeScreen() {
         {onDeliveries ? (
           deliveriesQ.loading ? (
             <Div className="gap-3">
-              {[0, 1].map((i) => (
-                <Skeleton key={i} className="h-[260px] w-full" rounded={18} />
-              ))}
+              <Div className="py-4">
+                <Loader label="Loading your deliveries" />
+              </Div>
+              <Skeleton className="h-[260px] w-full" rounded={18} />
             </Div>
           ) : deliveriesQ.error && !deliveries.length ? (
             <StateBlock
@@ -198,7 +222,9 @@ export function HomeScreen() {
               />
             </Div>
           ) : (
+            // One job per row, full width, on tablets too: easier to scan and act on in order.
             <Grid
+              columns={1}
               items={deliveries}
               keyOf={(d) => d.code}
               render={(d) => (
@@ -213,9 +239,10 @@ export function HomeScreen() {
           )
         ) : loading ? (
           <Div className="gap-3">
-            {[0, 1].map((i) => (
-              <Skeleton key={i} className="h-[300px] w-full" rounded={18} />
-            ))}
+            <Div className="py-4">
+              <Loader label="Loading your jobs" />
+            </Div>
+            <Skeleton className="h-[300px] w-full" rounded={18} />
           </Div>
         ) : error && !bookings.length ? (
           <StateBlock
@@ -240,19 +267,39 @@ export function HomeScreen() {
             />
           </Div>
         ) : (
-          <Grid
-            items={bookings}
-            keyOf={(b) => String(b.id)}
-            render={(b) => (
-              <BookingCard
-                booking={b}
-                calling={calling === b.id}
-                onCall={() => call(b)}
-                onSlide={() => slide(b)}
-                onReject={() => setRejecting(b)}
-              />
-            )}
-          />
+          <Div className="gap-6">
+            {[
+              { key: 'overdue', title: 'Overdue', hint: 'From an earlier day and not finished: complete or call the customer.', items: overdue, tone: 'text-critical-600' },
+              { key: 'today', title: 'Today', hint: todays.length ? undefined : 'Nothing scheduled for today.', items: todays, tone: 'text-ink-900' },
+              { key: 'later', title: 'Upcoming', hint: undefined, items: later, tone: 'text-ink-900' },
+            ]
+              .filter((g) => g.items.length || g.key === 'today')
+              .map((g) => (
+                <Div key={g.key}>
+                  <Div className="mb-2.5 flex-row items-baseline justify-between px-1">
+                    <P className={`text-title-sm ${g.tone}`}>{g.title}</P>
+                    {g.items.length ? <P className="text-caption font-semibold text-ink-400">{g.items.length}</P> : null}
+                  </Div>
+                  {g.hint ? <P className="mb-2.5 px-1 text-body-sm text-ink-500">{g.hint}</P> : null}
+                  {g.items.length ? (
+                    <Grid
+                      columns={1}
+                      items={g.items}
+                      keyOf={(b) => String(b.id)}
+                      render={(b) => (
+                        <BookingCard
+                          booking={b}
+                          calling={calling === b.id}
+                          onCall={() => call(b)}
+                          onSlide={() => slide(b)}
+                          onReject={() => setRejecting(b)}
+                        />
+                      )}
+                    />
+                  ) : null}
+                </Div>
+              ))}
+          </Div>
         )}
       </Div>
 
@@ -260,17 +307,34 @@ export function HomeScreen() {
         visible={Boolean(rejecting)}
         destructive
         title="Reject this booking?"
-        message="The customer will be notified that you can't take this booking."
+        message="KDC+ operations will assign it to another agent. Tell them why (optional)."
         confirmLabel="Reject booking"
         cancelLabel="Keep booking"
         loading={busyReject}
         onConfirm={reject}
-        onCancel={() => setRejecting(null)}
-      />
+        onCancel={() => {
+          setRejecting(null);
+          setRejectReason(null);
+        }}
+      >
+        <Div className="mt-4 flex-row flex-wrap justify-center gap-2">
+          {REJECT_REASONS.map((r) => {
+            const on = rejectReason === r;
+            return (
+              <Btn key={r} onPress={() => setRejectReason(on ? null : r)} className={`tap rounded-chip px-3 py-1.5 ${on ? 'bg-critical-600' : 'bg-white ring-1 ring-inset ring-ink-200'}`}>
+                <Span className={`text-body-sm font-semibold ${on ? 'text-white' : 'text-ink-700'}`}>{r}</Span>
+              </Btn>
+            );
+          })}
+        </Div>
+      </ConfirmDialog>
       <CodeSheet visible={Boolean(coding)} onSubmit={startCollection} onClose={() => setCoding(null)} />
     </Screen>
   );
 }
+
+/** Why the agent can't take a booking (sent to operations with the rejection). */
+const REJECT_REASONS = ['Can’t reach in time', 'Too far away', 'Vehicle problem', 'Not well', 'Other'];
 
 function Stat({ label, value, dot }: { label: string; value: number; dot: string }) {
   return (

@@ -22,7 +22,7 @@ import { PermissionsAndroid, Platform } from 'react-native';
 import { create } from 'zustand';
 import type { AgentNotification } from '../domain/types';
 import { onMockPush } from '../api/mockServer';
-import { Bookings, Deliveries, LIVE, Profile } from '../api/endpoints';
+import { Bookings, Deliveries, LIVE, Notifications, Profile } from '../api/endpoints';
 import { useSession } from '../store/session';
 import { navigationRef, resetRoot } from '../navigation/navigation';
 import type { RouteName } from '../navigation/routes';
@@ -66,7 +66,7 @@ export interface PushRoute {
  * server's target (`target`: lab_booking, delivery, support_ticket, campaign) and event (`type`, e.g.
  * agent.booking_assigned); demo ones only the spec's type and booking id. Null: nothing to open.
  */
-export function notificationRoute(n: Pick<AgentNotification, 'type' | 'booking_id' | 'target' | 'delivery_code'>): PushRoute | null {
+export function notificationRoute(n: Pick<AgentNotification, 'type' | 'booking_id' | 'target' | 'delivery_code' | 'ticket_code'>): PushRoute | null {
   switch (n.target) {
     case 'delivery':
       // agent.delivery_assigned / _unassigned: the delivery (a taken-away one opens read-only).
@@ -77,8 +77,10 @@ export function notificationRoute(n: Pick<AgentNotification, 'type' | 'booking_i
       if (n.type === 'agent.booking_cancelled' || !n.booking_id) return { screen: 'home' };
       return { screen: 'booking-details', params: { bookingId: n.booking_id } };
     case 'support_ticket':
+      // A reply or status change: the request's thread (the list when the code is missing).
+      return n.ticket_code ? { screen: 'ticket', params: { code: n.ticket_code } } : { screen: 'tickets' };
     case 'campaign':
-      // The reply's status and a campaign's text are in the inbox; the help screen is a request form.
+      // A campaign's text is in the inbox.
       return { screen: 'notifications' };
     case undefined:
     case '':
@@ -107,6 +109,7 @@ export function pushNotification(remote: Remote): AgentNotification | null {
     message: remote?.notification?.body ?? '',
     booking_id: target === 'lab_booking' ? code : undefined,
     delivery_code: target === 'delivery' ? code : undefined,
+    ticket_code: target === 'support_ticket' ? code : undefined,
     read_flag: 0,
     created_at: new Date().toISOString(),
   };
@@ -119,6 +122,25 @@ export function pushRoute(remote: Remote): PushRoute | null {
 }
 
 /* ---------------------------------------------------- Opening, banner */
+
+/** The bell's badge from the server's unread count (kept as it is when that can't be loaded). */
+export async function syncUnread() {
+  if (!useSession.getState().token) return;
+  const r = await Notifications.unreadCount().catch(() => null);
+  if (r?.code === 0 && r.data) useSession.getState().setUnread(r.data.unread);
+}
+
+/** A notification opened (its row, or a push carrying its id): read on the server, and the badge follows. */
+export async function markOpened(id: number) {
+  const r = await Notifications.markRead(id).catch(() => null);
+  if (r?.code === 0 && r.data) useSession.getState().setUnread(r.data.unread);
+}
+
+/** A tapped push: mark its notification read when the push says which one it is. */
+function markPushOpened(remote: Remote) {
+  const id = Number(remote?.data?.notificationId);
+  if (Number.isInteger(id) && id > 0) markOpened(id);
+}
 
 export function receivePush(n: AgentNotification) {
   useSession.getState().bumpUnread();
@@ -187,10 +209,19 @@ function firebase(): { m: Messaging; instance: ReturnType<Messaging['getMessagin
 
 export const pushAvailable = () => firebase() !== null;
 
+/** Why the app asks to send notifications. */
+export const NOTIFICATIONS_RATIONALE = {
+  title: 'Allow notifications',
+  message: 'KDC+ Agent tells you when a collection job or delivery is assigned to you, changed or cancelled, and when KDC+ Support replies. Without notifications, pull down on Home to check for new jobs.',
+  buttonPositive: 'Allow',
+  buttonNegative: 'Not now',
+};
+
 async function allowed(fb: ReturnType<typeof firebase>): Promise<boolean> {
   if (Platform.OS === 'android') {
     if (Number(Platform.Version) < 33) return true;
-    const r = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+    // Shown by Android when asking again after a "Don't allow".
+    const r = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS, NOTIFICATIONS_RATIONALE);
     return r === PermissionsAndroid.RESULTS.GRANTED;
   }
   if (!fb) return false;
@@ -225,6 +256,8 @@ export async function startPush(): Promise<'on' | 'denied' | 'unavailable'> {
   const granted = await allowed(fb).catch(() => false);
   const token = granted ? await fb.m.getToken(fb.instance).catch(() => null) : null;
   await Profile.registerDevice(token);
+  // The badge counts what's unread on the server (read on another phone, or arrived while signed out).
+  syncUnread();
   // Signed out (or the session ended) while this ran: nothing to listen for.
   if (!useSession.getState().token) return granted ? 'on' : 'denied';
 
@@ -240,7 +273,10 @@ export async function startPush(): Promise<'on' | 'denied' | 'unavailable'> {
   const offOpened = fb.m.onNotificationOpenedApp(fb.instance, (remote) => {
     signal();
     const n = pushNotification(remote as Remote);
-    if (n) openFromPush(n);
+    if (n) {
+      markPushOpened(remote as Remote);
+      openFromPush(n);
+    }
   });
   stop = () => {
     offRefresh();
@@ -253,7 +289,10 @@ export async function startPush(): Promise<'on' | 'denied' | 'unavailable'> {
     initialChecked = true;
     const initial = await fb.m.getInitialNotification(fb.instance).catch(() => null);
     const n = pushNotification(initial as Remote);
-    if (n) openFromPush(n);
+    if (n) {
+      markPushOpened(initial as Remote);
+      openFromPush(n);
+    }
   }
   return granted ? 'on' : 'denied';
 }

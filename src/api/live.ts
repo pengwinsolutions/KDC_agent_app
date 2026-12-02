@@ -10,7 +10,7 @@
  *   the attempt is logged.
  */
 import { Platform } from 'react-native';
-import type { AgentNotification, AgentProfile, AgentService, Booking, BookingStatus, Delivery, DeliveryStatus, Envelope, FailureReason, LabSample, OtherPatient, Sample } from '../domain/types';
+import type { AgentNotification, AgentProfile, AgentService, Booking, BookingStatus, Delivery, DeliveryStatus, Envelope, FailureReason, LabSample, OtherPatient, Sample, SupportTicket, TicketDetail, AgentCash } from '../domain/types';
 import { useSession } from '../store/session';
 import { adoptSession, liveRequest } from './client';
 
@@ -85,15 +85,20 @@ function ageFromDob(dob: string): number {
 }
 const samplesOf = (p: ApiPerson): Sample[] => p.samples.map((s) => ({ sample_id: s.barcode, color: TUBES[s.tube]?.color ?? s.tube.toLowerCase() }));
 
+/** Paid in full, or paid and then partly refunded (a person was dropped): nothing is left to collect. */
+export const isPaid = (b: Pick<ApiBooking, 'paymentStatus'>) => b.paymentStatus === 'paid' || b.paymentStatus === 'partially_refunded';
+
 export function toBooking(b: ApiBooking): Booking {
   const [first, ...rest] = b.people;
   const tests = [...new Set(b.people.flatMap((p) => p.tests))];
   const tubes = [...new Set(b.people.flatMap((p) => p.requiredTubes))];
   const urine = tubes.includes('URN');
-  const labSamples: LabSample[] = tubes
-    .filter((t) => t !== 'URN')
-    .map((t, i) => ({ id: i + 1, sample_color: TUBES[t]?.color ?? t.toLowerCase(), sample_code: t, sample_name: TUBES[t]?.name ?? t, lab_name: b.lab?.name ?? '', lab_code: b.lab?.code ?? '' }));
-  const others: OtherPatient[] = rest.map((p) => ({ id: p.id, full_name: p.name, dob: dobFromAge(p.age), gender: title(p.gender), samples: samplesOf(p), added_by_agent: p.addedByAgent ? 1 : 0 }));
+  // Slot ids follow the booking-wide order, so a tube keeps its id in every person's list.
+  const labSample = (t: string): LabSample => ({ id: tubes.indexOf(t) + 1, sample_color: TUBES[t]?.color ?? t.toLowerCase(), sample_code: t, sample_name: TUBES[t]?.name ?? t, lab_name: b.lab?.name ?? '', lab_code: b.lab?.code ?? '' });
+  const labSamples: LabSample[] = tubes.filter((t) => t !== 'URN').map(labSample);
+  /** What this person's own tests need (people can have different tests): their tubes, and urine. */
+  const needs = (p: ApiPerson) => ({ lab_samples: p.requiredTubes.filter((t) => t !== 'URN').map(labSample), urine_sample_flag: (p.requiredTubes.includes('URN') ? 1 : 0) as 0 | 1 });
+  const others: OtherPatient[] = rest.map((p) => ({ id: p.id, full_name: p.name, dob: dobFromAge(p.age), gender: title(p.gender), samples: samplesOf(p), added_by_agent: p.addedByAgent ? 1 : 0, ...needs(p) }));
   return {
     id: idOf(b.code),
     booking_id: b.code,
@@ -116,6 +121,7 @@ export function toBooking(b: ApiBooking): Booking {
       latitude: b.address?.lat ?? undefined,
       longitude: b.address?.lng ?? undefined,
       samples: first ? samplesOf(first) : [],
+      ...(first ? needs(first) : {}),
     },
     others,
     dno: b.address?.line ?? '',
@@ -125,7 +131,7 @@ export function toBooking(b: ApiBooking): Booking {
     latitude: b.address?.lat ?? undefined,
     longitude: b.address?.lng ?? undefined,
     payment_type: b.paymentType === 'cash' ? 'CASH' : 'ONLINE',
-    payment_status: b.paymentStatus === 'paid' ? 1 : 0,
+    payment_status: isPaid(b) ? 1 : 0,
     amount: b.amount,
     cash_due: b.cashDue,
     cash_due_collected: b.cashDueCollected ? 1 : 0,
@@ -141,8 +147,16 @@ const getBooking = (code: string) => liveRequest<ApiBooking>('GET', `agent/booki
 
 /* ------------------------------------------------------------------- Auth */
 
+export const NOT_REGISTERED = 'This number isn’t registered as a KDC+ field agent. Contact KDC+ operations to be registered.';
+
 export const Auth = {
-  sendOtp: (mobile: string) => liveRequest('POST', 'auth/otp/request', { accountType: 'agent', mobile }, { auth: false }),
+  /** Only numbers operations registered get a code; the reply says when a new one can be asked for. */
+  async sendOtp(mobile: string): Promise<Envelope<{ codeLength?: number; expiresInSeconds?: number; resendAfterSeconds?: number }>> {
+    const r = await liveRequest<{ codeLength: number; expiresInSeconds: number; resendAfterSeconds: number }>('POST', 'auth/otp/request', { accountType: 'agent', mobile }, { auth: false });
+    // 404: no agent account for this number (the server's words are written for admins).
+    if (r.status === 404) return { ...r, message: NOT_REGISTERED };
+    return r;
+  },
   async verifyOtp(mobile: string, otp: string): Promise<Envelope<{ token: string }>> {
     const r = await liveRequest<{ accessToken: string; refreshToken: string }>('POST', 'auth/otp/verify', { accountType: 'agent', mobile, code: otp }, { auth: false });
     if (r.code !== 0 || !r.data) return r as unknown as Envelope<{ token: string }>;
@@ -182,6 +196,8 @@ export const Profile = {
       appVersion: APP_VERSION.slice(0, 32),
       fcmToken: fcmToken || null,
     }),
+  /** The cash the agent holds for KDC+, the same figure operations see. */
+  cash: (): Promise<Envelope<AgentCash>> => liveRequest<AgentCash>('GET', 'agent/cash'),
   /** Sign-out: this phone leaves the account (needs the session, so before it ends). */
   unregisterDevice: () => liveRequest('DELETE', `me/devices/${useSession.getState().ensureInstallId()}`),
   /** Agents' accounts belong to operations: the request goes to support, who close it. */
@@ -212,18 +228,25 @@ export const Bookings = {
    * The spec's single status call. Starting collection needs the code the patient
    * reads out; re-sending a status the booking already has is a no-op, as the app expects.
    */
-  async setStatus(id: number, status: BookingStatus, otp?: string): Promise<Envelope<Booking>> {
+  async setStatus(id: number, status: BookingStatus, otp?: string, reason?: string): Promise<Envelope<Booking>> {
     const code = codeOf(id);
     if (status === 'REJECTED') {
-      const r = await liveRequest('POST', `agent/bookings/${code}/reject`, {});
+      // The reason goes to operations with the booking (they reassign it).
+      const r = await liveRequest('POST', `agent/bookings/${code}/reject`, reason?.trim() ? { reason: reason.trim().slice(0, 255) } : {});
       return r.code === 0 ? { code: 0, message: r.message } : (r as Envelope<Booking>);
     }
-    if (status === 'ONGOING' || status === 'PAID') {
+    if (status === 'ONGOING' || status === 'COMPLETED' || status === 'PAID') {
       const current = await getBooking(code);
       if (current.code !== 0 || !current.data) return mapped(current, toBooking);
-      if (status === 'ONGOING' && current.data.appStatus === 'ONGOING') return { code: 0, data: toBooking(current.data) };
+      // Already at or past this step (a retry after a later step failed): nothing to redo, no code to ask for.
+      const at = current.data.appStatus;
+      if (status === 'ONGOING' && (at === 'ONGOING' || at === 'COMPLETED')) return { code: 0, data: toBooking(current.data) };
+      if (status === 'COMPLETED') {
+        if (at === 'COMPLETED') return { code: 0, data: toBooking(current.data) };
+        return mapped(await liveRequest<ApiBooking>('POST', `agent/bookings/${code}/status`, { status: 'sample_collected' }), toBooking);
+      }
       if (status === 'PAID') {
-        if (current.data.paymentStatus === 'paid') return { code: 0, data: toBooking(current.data) };
+        if (isPaid(current.data)) return { code: 0, data: toBooking(current.data) };
         return mapped(await liveRequest<ApiBooking>('POST', `agent/bookings/${code}/payment`, { method: 'cash' }), toBooking);
       }
       if (current.data.codeLocked) return { code: 1, message: 'Too many wrong codes. Ask operations to reset the booking code.' };
@@ -264,10 +287,16 @@ export const Bookings = {
   /** A single-use UPI QR for this booking's amount (or its cash due), from the payment provider. */
   paymentQr: async (bookingId?: string, forCashDue = false): Promise<Envelope<{ qr_image: string | null; amount: number; payee_name: string; status: string }>> => {
     if (!bookingId) return { code: 1, message: 'Open the booking to collect a payment.' };
-    return mapped(
-      await liveRequest<{ imageUrl: string | null; amount: number; status: string }>('POST', `agent/bookings/${codeOf(bookingId)}/payment-qr`, { cashDue: forCashDue }),
-      (q) => ({ qr_image: q.imageUrl, amount: q.amount, payee_name: 'KDC+ Healthcare', status: q.status }),
-    );
+    const code = codeOf(bookingId);
+    const r = await liveRequest<{ imageUrl: string | null; amount: number; status: string }>('POST', `agent/bookings/${code}/payment-qr`, { cashDue: forCashDue });
+    if (r.code !== 0 && r.code !== 401) {
+      // The server refuses a QR once the money is in (409): e.g. the bank confirmed it after the sheet was closed. That's "paid", not an error.
+      const current = await getBooking(code);
+      const b = current.code === 0 ? current.data : undefined;
+      const settled = b && (forCashDue ? b.cashDueCollected || b.cashDue <= 0 : isPaid(b));
+      if (settled) return { code: 0, data: { qr_image: null, amount: forCashDue ? b.cashDue : b.amount, payee_name: 'KDC+ Healthcare', status: 'paid' } };
+    }
+    return mapped(r, (q) => ({ qr_image: q.imageUrl, amount: q.amount, payee_name: 'KDC+ Healthcare', status: q.status }));
   },
   /** Whether the bank has confirmed the latest QR: created (waiting), paid, or cancelled (expired). */
   qrStatus: async (bookingId: string): Promise<Envelope<{ status: string }>> =>
@@ -426,10 +455,9 @@ interface ApiNotification {
 }
 
 export const Notifications = {
-  /** 20 a page, newest first; opening the first page marks everything read (as the spec's server does). */
+  /** 20 a page, newest first. Opening the inbox doesn't mark anything read: a row is read when it's opened (markRead), or with "Mark all read". */
   async page(n: number): Promise<Envelope<{ data: AgentNotification[]; current_page: number; last_page: number }>> {
     const r = await liveRequest<{ rows: ApiNotification[]; total: number; page: number; pageSize: number }>('GET', `me/notifications?page=${n}&limit=20`);
-    if (r.code === 0 && n === 1) await liveRequest('POST', 'me/notifications/read-all', {});
     return mapped(r, (p) => ({
       data: p.rows.map((x) => ({
         id: x.id,
@@ -440,6 +468,7 @@ export const Notifications = {
         // Only a booking's code is a booking id (a support ticket's isn't); a delivery's is its order code.
         booking_id: !x.data?.type || x.data.type === 'lab_booking' ? (x.data?.code ?? undefined) : undefined,
         delivery_code: x.data?.type === 'delivery' ? (x.data.code ?? undefined) : undefined,
+        ticket_code: x.data?.type === 'support_ticket' ? (x.data.code ?? undefined) : undefined,
         read_flag: x.unread ? 0 : 1,
         created_at: x.createdAt,
       })),
@@ -447,12 +476,38 @@ export const Notifications = {
       last_page: Math.max(1, Math.ceil(p.total / p.pageSize)),
     }));
   },
+  /** The server's unread count, for the bell's badge. */
+  unreadCount: async (): Promise<Envelope<{ unread: number }>> => mapped(await liveRequest<{ unread: number }>('GET', 'me/notifications/unread-count'), (r) => ({ unread: Number(r.unread) || 0 })),
+  /** One row opened: read. Returns the unread count left. */
+  markRead: async (id: number): Promise<Envelope<{ unread: number }>> => mapped(await liveRequest<{ unread: number }>('POST', `me/notifications/${id}/read`, { read: true }), (r) => ({ unread: Number(r.unread) || 0 })),
+  readAll: async (): Promise<Envelope<{ unread: number }>> => mapped(await liveRequest<{ unread: number }>('POST', 'me/notifications/read-all', {}), (r) => ({ unread: Number(r.unread) || 0 })),
 };
 
 /* ------------------------------------------------------------------ Help */
 
+/** The server's ticket category for a subject the agent picked; a typed one is about their work (sample collection). */
+export function ticketCategory(subject: string): string {
+  const s = subject.trim().toLowerCase();
+  if (s.startsWith('payment')) return 'Payments & Refunds';
+  if (s.startsWith('test result')) return 'Diagnostics';
+  if (s.startsWith('delivery') || s.includes('medicine')) return 'Pharmacy';
+  if (s === 'app not working' || s === 'other') return 'Other';
+  return 'Sample Collection';
+}
+
 export const Help = {
-  request: (subject: string, reason: string) => liveRequest('POST', 'me/support-tickets', { subject, category: 'Sample Collection', description: reason }),
+  request: (subject: string, reason: string) => liveRequest('POST', 'me/support-tickets', { subject, category: ticketCategory(subject), description: reason }),
+  /** The agent's requests, latest activity first, 20 a page. */
+  tickets: async (n = 1): Promise<Envelope<{ data: SupportTicket[]; current_page: number; last_page: number }>> =>
+    mapped(await liveRequest<{ rows: SupportTicket[]; total: number; page: number; pageSize: number }>('GET', `me/support-tickets?page=${n}&limit=20`), (p) => ({
+      data: p.rows,
+      current_page: p.page,
+      last_page: Math.max(1, Math.ceil(p.total / p.pageSize)),
+    })),
+  /** One request and its thread (support shows as "KDC+ Support"). */
+  ticket: async (code: string): Promise<Envelope<TicketDetail>> => liveRequest<TicketDetail>('GET', `me/support-tickets/${encodeURIComponent(code)}`),
+  /** A reply; it reopens a resolved request (a closed one needs a new request). Returns the ticket. */
+  reply: async (code: string, text: string): Promise<Envelope<TicketDetail>> => liveRequest<TicketDetail>('POST', `me/support-tickets/${encodeURIComponent(code)}/messages`, { text: text.trim() }),
 };
 
 /* ------------------------------------------------------------------- CMS */

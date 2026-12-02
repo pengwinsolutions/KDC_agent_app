@@ -5,9 +5,10 @@ import { Div, P } from '../components/primitives/index';
 import { AlertTriangle, Check, Clock, Lock, MapPin, Navigation, Package, Phone, RefreshCw, Store, X } from '../components/primitives/icons';
 import { Screen } from '../components/ui/Screen';
 import { ScreenHeader } from '../components/ui/Nav';
+import { PageLoader } from '../components/ui/Loader';
 import { Button, StickyBar } from '../components/ui/Button';
 import { Card } from '../components/ui/Display';
-import { Banner, Skeleton, StateBlock } from '../components/ui/Feedback';
+import { Banner, StateBlock } from '../components/ui/Feedback';
 import { DeliveryPill, openDeliveryDirections, useCallDelivery } from '../components/agent';
 import { MoneyChip } from '../components/agent/DeliveryCard';
 import { DeliverSheet, FailSheet } from '../components/agent/DeliverySheets';
@@ -38,10 +39,7 @@ export function DeliveryDetailsScreen() {
           {error ? (
             <StateBlock icon={<X className="h-[26px] w-[26px]" strokeWidth={2.2} />} tone="critical" title="Couldn’t load the delivery" body={error} primary={<Button size="md" onClick={() => reload('initial')}>Try again</Button>} />
           ) : (
-            <>
-              <Skeleton className="h-[150px] w-full" rounded={18} />
-              <Skeleton className="h-[180px] w-full" rounded={18} />
-            </>
+            <PageLoader label="Loading delivery" />
           )}
         </Div>
       </Screen>

@@ -4,7 +4,7 @@
  * API_CONFIG.useMock to false; screens and stores do not change.
  */
 import { createMMKV } from 'react-native-mmkv';
-import type { AgentNotification, Booking, Delivery, Envelope, FailureReason } from '../domain/types';
+import type { AgentNotification, Booking, Delivery, Envelope, FailureReason, TicketDetail, TicketMessage } from '../domain/types';
 import { canMoveTo, cashDuePending, normaliseStatus } from '../domain/rules';
 import {
   AGENT_MOBILE, CMS, DEMO_DELIVERY_CODE, DEMO_OTP, profile, seedBookings, seedDeliveries, seedNotifications, seedPastBookings, seedPastDeliveries, stampOffset,
@@ -22,7 +22,8 @@ interface Db {
   wrongCodes: Record<string, number>;
   nextId: number;
   callLog: { booking_id: string; event_type: string; message?: string; timestamp: string }[];
-  tickets: { subject: string; reason: string; at: string }[];
+  /** Support requests; rows saved before requests had a code and thread are ignored. */
+  tickets: { code?: string; subject: string; reason: string; at: string; status?: string; thread?: TicketMessage[] }[];
 }
 
 function fresh(): Db {
@@ -98,6 +99,13 @@ function page<T>(items: T[], n: number, size: number) {
   return { data: items.slice((n - 1) * size, n * size), current_page: n, last_page: last, total: items.length };
 }
 
+const TICKET_STATUS: Record<string, string> = { open: 'Open', in_progress: 'In progress', waiting: 'Waiting for your reply', resolved: 'Resolved', closed: 'Closed' };
+function ticketView(t: Db['tickets'][number]): TicketDetail {
+  const thread = t.thread ?? [];
+  const status = t.status ?? 'open';
+  return { id: t.code ?? '', subject: t.subject, category: 'Sample Collection', status, statusText: TICKET_STATUS[status] ?? status, created: t.at, updated: thread[thread.length - 1]?.at ?? t.at, thread };
+}
+
 /* ------------------------------------------------------------- Routing */
 
 export async function handle(method: 'GET' | 'POST', path: string, body: any, token: string | null): Promise<Envelope> {
@@ -105,7 +113,7 @@ export async function handle(method: 'GET' | 'POST', path: string, body: any, to
   const p = path.replace(/^\/+/, '');
 
   if (p === 'auth/user/otp/send') {
-    return String(body?.mobile) === AGENT_MOBILE ? ok(undefined, 'OTP sent') : fail('Agent not registered');
+    return String(body?.mobile) === AGENT_MOBILE ? ok(undefined, 'OTP sent') : fail('This number isn’t registered as a KDC+ field agent. Contact KDC+ operations to be registered.');
   }
   if (p === 'auth/user/otp/verify') {
     if (String(body?.mobile) !== AGENT_MOBILE) return fail('Agent not registered');
@@ -227,16 +235,24 @@ export async function handle(method: 'GET' | 'POST', path: string, body: any, to
     return ok();
   }
 
-  const notifMatch = /^secure\/notifications\/(\d+)$/.exec(p);
-  if (notifMatch) {
-    const n = Number(notifMatch[1]);
-    const res = page(db.notifications, n, 20);
-    if (n === 1) {
-      db.notifications.forEach((x) => (x.read_flag = 1));
-      save();
-    }
-    return ok(res);
+  // Opening the inbox reads nothing: a row is read when it's opened, or with "Mark all read".
+  const unreadLeft = () => ({ unread: db.notifications.filter((x) => x.read_flag !== 1).length });
+  if (p === 'secure/notifications/unread-count') return ok(unreadLeft());
+  if (p === 'secure/notifications/read-all') {
+    db.notifications.forEach((x) => (x.read_flag = 1));
+    save();
+    return ok(unreadLeft());
   }
+  const readMatch = /^secure\/notifications\/read\/(\d+)$/.exec(p);
+  if (readMatch) {
+    const n = db.notifications.find((x) => x.id === Number(readMatch[1]));
+    if (!n) return fail('Notification not found');
+    n.read_flag = 1;
+    save();
+    return ok(unreadLeft());
+  }
+  const notifMatch = /^secure\/notifications\/(\d+)$/.exec(p);
+  if (notifMatch) return ok(page(db.notifications, Number(notifMatch[1]), 20));
 
   /* Medicine deliveries (the backend's /agent/deliveries rules, docs/delivery-fleet-api.md). */
   if (method === 'GET' && (p === 'secure/deliveries/active' || p === 'secure/deliveries/past')) {
@@ -247,10 +263,34 @@ export async function handle(method: 'GET' | 'POST', path: string, body: any, to
   if (delMatch) return deliveryAction(method, delMatch[1], delMatch[2], body);
   if (method === 'POST' && p === 'secure/files') return ok({ id: db.nextId++ }, 'File uploaded');
 
+  if (p === 'secure/cash') {
+    // Demo: cash bookings paid at the door and cash-on-delivery orders delivered; nothing deposited yet.
+    const labCollected = db.past.filter((b) => String(b.payment_type).toUpperCase() === 'CASH' && Number(b.payment_status) === 1).reduce((s, b) => s + Number(b.amount || 0), 0);
+    const codCollected = db.deliveries.reduce((s, d) => s + (d.payment.collected ?? 0), 0);
+    return ok({ cashInHand: labCollected + codCollected, labCollected, codCollected, deposited: 0, adjusted: 0, lastDepositAt: null });
+  }
   if (p === 'secure/help/request') {
-    db.tickets.unshift({ subject: String(body?.subject), reason: String(body?.reason), at: stampOffset(0) });
+    const code = `KDC-ST-${String(db.nextId++).padStart(6, '0')}`;
+    const at = stampOffset(0);
+    db.tickets.unshift({ code, subject: String(body?.subject), reason: String(body?.reason), at, status: 'open', thread: [{ id: db.nextId++, from: 'requester', name: profile.name, text: String(body?.reason), at }] });
     save();
-    return ok(undefined, 'Request received');
+    return ok({ id: code }, 'Request received');
+  }
+  const ticketsMatch = /^secure\/help\/tickets(?:\?page=(\d+))?$/.exec(p);
+  if (ticketsMatch) return ok(page(db.tickets.filter((t) => t.code).map((t) => ticketView(t)), Number(ticketsMatch[1] ?? 1), 20));
+  const ticketMatch = /^secure\/help\/tickets\/([\w-]+)(\/reply)?$/.exec(p);
+  if (ticketMatch) {
+    const t = db.tickets.find((x) => x.code === ticketMatch[1]);
+    if (!t) return fail('Ticket not found');
+    if (ticketMatch[2]) {
+      if (t.status === 'closed') return fail('This ticket is closed. Please open a new one.');
+      const text = String(body?.text ?? '').trim();
+      if (!text) return fail('Write a message');
+      t.thread = [...(t.thread ?? []), { id: db.nextId++, from: 'requester', name: profile.name, text, at: stampOffset(0) }];
+      t.status = t.status === 'open' ? 'open' : 'in_progress';
+      save();
+    }
+    return ok(ticketView(t));
   }
   if (p === 'secure/account/delete') {
     resetMockDb();

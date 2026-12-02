@@ -38,6 +38,10 @@ export interface BookingUser {
   latitude?: string | number;
   longitude?: string | number;
   samples: Sample[];
+  /** Live: the tubes this person's own tests need (without urine); absent, the booking's `lab_samples` apply. */
+  lab_samples?: LabSample[];
+  /** Live: this person's tests need a urine sample. */
+  urine_sample_flag?: 0 | 1;
 }
 
 export interface OtherPatient {
@@ -49,6 +53,10 @@ export interface OtherPatient {
   samples: Sample[];
   /** Added on the spot by the agent. */
   added_by_agent?: 0 | 1;
+  /** Live: the tubes this person's own tests need (without urine); absent, the booking's `lab_samples` apply. */
+  lab_samples?: LabSample[];
+  /** Live: this person's tests need a urine sample. */
+  urine_sample_flag?: 0 | 1;
 }
 
 export interface Booking {
@@ -94,6 +102,8 @@ export interface AgentNotification {
   booking_id?: string;
   /** A medicine delivery's order code (target `delivery`). */
   delivery_code?: string;
+  /** A support ticket's code (target `support_ticket`). */
+  ticket_code?: string;
   /** What the notification is about (lab_booking, delivery, support_ticket, campaign); demo lab rows have none. */
   target?: string;
   read_flag: 0 | 1;
@@ -175,4 +185,45 @@ export interface Envelope<T = any> {
   code: number;
   message?: string;
   data?: T;
+  /** Live, failed calls only: the server's HTTP status (0 when it couldn't be reached). */
+  status?: number;
+}
+
+/** Cash the agent holds for KDC+ (GET agent/cash), rupees: what operations expect deposited. */
+export interface AgentCash {
+  cashInHand: number;
+  /** Lab bookings paid in cash at the doorstep. */
+  labCollected: number;
+  /** Cash on delivery of medicine orders. */
+  codCollected: number;
+  deposited: number;
+  /** Corrections by operations (signed). */
+  adjusted: number;
+  lastDepositAt: string | null;
+}
+
+/** One of the agent's support requests (GET me/support-tickets). */
+export interface SupportTicket {
+  /** The ticket's code, e.g. KDC-ST-…. */
+  id: string;
+  subject: string;
+  category: string;
+  /** open, in_progress, waiting, resolved, closed. */
+  status: string;
+  statusText: string;
+  created: string;
+  updated: string;
+}
+
+/** A message on a ticket: the agent's own, or KDC+ Support's (internal notes never reach the app). */
+export interface TicketMessage {
+  id: number;
+  from: 'requester' | 'support';
+  name: string;
+  text: string;
+  at: string;
+}
+
+export interface TicketDetail extends SupportTicket {
+  thread: TicketMessage[];
 }

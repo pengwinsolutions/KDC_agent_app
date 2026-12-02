@@ -15,7 +15,8 @@ import { DEVICE } from '../ui/Screen';
 import { Deliveries, LIVE } from '../../api/endpoints';
 import type { Delivery, FailureReason } from '../../domain/types';
 import { codDue, FAILURE_REASONS, failureProblem, rupee } from '../../domain/rules';
-import { DEMO_DELIVERY_CODE, SUPPORT_PHONE } from '../../mock-data/seed';
+import { DEMO_DELIVERY_CODE } from '../../mock-data/seed';
+import { supportPhone } from '../../store/appConfig';
 import { showToast } from '../../store/toast';
 import { askCamera } from './Scanner';
 
@@ -31,7 +32,7 @@ function Label({ children, hint }: { children: string; hint?: string }) {
   );
 }
 
-const callKdc = () => Linking.openURL(`tel:${SUPPORT_PHONE}`).catch(() => showToast('Couldn’t open the dialer', 'critical'));
+const callKdc = () => Linking.openURL(`tel:${supportPhone()}`).catch(() => showToast('Couldn’t open the dialer', 'critical'));
 
 /* ============================================================ Deliver */
 
@@ -59,6 +60,8 @@ export function DeliverSheet({
   const [cashOk, setCashOk] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The photo already uploaded (a retry after a wrong code reuses it instead of uploading it again).
+  const uploaded = useRef<{ uri: string; id: number } | null>(null);
   const due = codDue(d);
 
   useEffect(() => {
@@ -79,7 +82,8 @@ export function DeliverSheet({
     setBusy(true);
     setError(null);
     let podFileId: number | undefined;
-    if (photo) {
+    if (photo && uploaded.current?.uri === photo) podFileId = uploaded.current.id;
+    else if (photo) {
       const up = await Deliveries.uploadProof(photo);
       if (up.code !== 0 || !up.data) {
         setBusy(false);
@@ -87,6 +91,7 @@ export function DeliverSheet({
         return;
       }
       podFileId = up.data.id;
+      uploaded.current = { uri: photo, id: up.data.id };
     }
     const res = await Deliveries.deliver(d.code, code, { deliveredTo: handedTo.trim() || undefined, podFileId });
     setBusy(false);

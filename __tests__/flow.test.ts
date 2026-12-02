@@ -1,5 +1,5 @@
 /** The end-to-end booking flow (spec section 3) against the in-app backend. */
-import { Auth, Bookings, Notifications } from '../src/api/endpoints';
+import { Auth, Bookings, Help, Notifications, Profile } from '../src/api/endpoints';
 import { resetMockDb } from '../src/api/mockServer';
 import { useSession } from '../src/store/session';
 import { cashDuePending } from '../src/domain/rules';
@@ -84,4 +84,33 @@ it('pages notifications', async () => {
   const n1 = await Notifications.page(1);
   expect(n1.data!.data).toHaveLength(20);
   expect(n1.data!.last_page).toBe(2);
+});
+
+it('opening the inbox reads nothing; opening a row or “mark all read” does', async () => {
+  await login();
+  const before = (await Notifications.unreadCount()).data!.unread;
+  expect(before).toBeGreaterThan(0);
+  const n1 = await Notifications.page(1);
+  expect((await Notifications.unreadCount()).data!.unread).toBe(before);
+  const unread = n1.data!.data.find((n) => n.read_flag !== 1)!;
+  expect((await Notifications.markRead(unread.id)).data!.unread).toBe(before - 1);
+  expect((await Notifications.readAll()).data!.unread).toBe(0);
+});
+
+it('support requests: raise one, see it in the list, read the thread and reply', async () => {
+  await login();
+  expect((await Help.tickets()).data!.data).toHaveLength(0);
+  expect((await Help.request('Payment problem', 'The QR code did not load at the door')).code).toBe(0);
+  const list = (await Help.tickets()).data!.data;
+  expect(list).toHaveLength(1);
+  expect(list[0]).toMatchObject({ subject: 'Payment problem', statusText: 'Open' });
+  const t = await Help.reply(list[0].id, 'Booking KDC-HC-10418');
+  expect(t.data!.thread.map((m) => m.text)).toEqual(['The QR code did not load at the door', 'Booking KDC-HC-10418']);
+  expect((await Help.ticket(list[0].id)).data!.thread).toHaveLength(2);
+});
+
+it('cash in hand: demo cash bookings and delivered cash-on-delivery orders', async () => {
+  await login();
+  const c = (await Profile.cash()).data!;
+  expect(c.cashInHand).toBe(c.labCollected + c.codCollected - c.deposited + c.adjusted);
 });

@@ -2,15 +2,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated as RNAnimated, Linking, Modal as RNModal, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
-import NetInfo from '@react-native-community/netinfo';
 import { Btn, Div, P, Span } from '../primitives/index';
 import {
-  AlertTriangle, Banknote, Bell, CheckCircle2, CreditCard, Loader2, Navigation, Phone, PhoneCall, RefreshCw, WifiOff, X,
+  AlertTriangle, Banknote, Bell, CheckCircle2, CreditCard, Navigation, Phone, PhoneCall, RefreshCw, WifiOff, X,
 } from '../primitives/icons';
 import { Button } from '../ui/Button';
 import { FrameBox } from '../ui/DeviceFrame';
 import { DEVICE } from '../ui/Screen';
 import { showToast } from '../../store/toast';
+import { recheckConnection, useConnectivity } from '../../store/connectivity';
+import { FIELD_FLOW_ROUTES, useActiveRoute } from '../../navigation/navigation';
+import { Loader } from '../ui/Loader';
 import { Bookings, Deliveries, LIVE } from '../../api/endpoints';
 import type { Booking, Delivery } from '../../domain/types';
 import { addressLine, deliveryMeta, dropLine, pickupLine, rupee, statusMeta, tubeColour, type StatusTone } from '../../domain/rules';
@@ -214,7 +216,7 @@ export function CardAction({ icon, label, onPress, busy, tone = 'neutral' }: { i
       accessibilityLabel={label}
       className={`tap flex-1 flex-row h-[42px] items-center justify-center gap-2 rounded-ctl ${tone === 'brand' ? 'bg-brand-50' : 'bg-ink-50'}`}
     >
-      {busy ? <Loader2 className="h-[16px] w-[16px] animate-spinSlow text-brand-600" strokeWidth={2.4} /> : icon}
+      {busy ? <Loader size="sm" /> : icon}
       <Span className={`text-body-sm font-semibold ${tone === 'brand' ? 'text-brand-700' : 'text-ink-700'}`}>{label}</Span>
     </Btn>
   );
@@ -273,12 +275,15 @@ export function ConfirmDialog({
   destructive = false,
   loading = false,
   icon,
+  children,
   onConfirm,
   onCancel,
 }: {
   visible: boolean;
   title: string;
   message?: string;
+  /** Extra content under the message (e.g. a reason picker). */
+  children?: React.ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
@@ -301,6 +306,7 @@ export function ConfirmDialog({
             </Span>
             <P className="mt-4 text-title-md text-ink-900">{title}</P>
             {message ? <P className="mt-2 text-body leading-[21px] text-ink-500">{message}</P> : null}
+            {children}
             <Div className="mt-6 gap-2.5">
               <Button variant={destructive ? 'danger' : 'primary'} loading={loading} onClick={onConfirm}>
                 {confirmLabel}
@@ -318,36 +324,35 @@ export function ConfirmDialog({
 
 /* --------------------------------------------------------- App-wide */
 
-/** Full-screen cover whenever the device is offline, with a Retry (spec 10.3). */
+/**
+ * Full-screen cover while the device is offline (spec 10.3), with Try again. Hidden mid-job (the
+ * collection and payment screens), where the header's OfflineBanner keeps the agent's place.
+ */
 export function OfflineOverlay() {
-  const [offline, setOffline] = useState(false);
-  const [checking, setChecking] = useState(false);
-  useEffect(
-    () =>
-      NetInfo.addEventListener((s) => {
-        setOffline(s.isConnected === false || s.isInternetReachable === false);
-      }),
-    [],
-  );
-  if (!offline) return null;
-  const retry = async () => {
-    setChecking(true);
-    const s = await NetInfo.refresh();
-    setOffline(s.isConnected === false || s.isInternetReachable === false);
-    setChecking(false);
-  };
+  const offline = useConnectivity((s) => s.offline);
+  const checking = useConnectivity((s) => s.checking);
+  const route = useActiveRoute((s) => s.name);
+  if (!offline || (route && FIELD_FLOW_ROUTES.includes(route))) return null;
   return (
-    <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 200, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 }}>
-      <Span className="flex-col h-[76px] w-[76px] items-center justify-center rounded-[24px] bg-ink-50">
-        <WifiOff className="h-[32px] w-[32px] text-ink-500" strokeWidth={2} />
-      </Span>
-      <P className="mt-5 text-title-md text-ink-900">You’re offline</P>
-      <P className="mt-2 max-w-[340px] text-center text-body text-ink-500">
-        Bookings, scans and payments need a connection. Your work so far is safe on the server.
+    <View
+      testID="offline-overlay"
+      accessibilityViewIsModal
+      style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 200, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, paddingTop: DEVICE.safeTop, paddingBottom: DEVICE.safeBottom }}
+    >
+      <Div className="relative flex-col h-[112px] w-[112px] items-center justify-center">
+        <Span className="absolute inset-0 rounded-full bg-brand-50" />
+        <Span className="absolute inset-[14px] rounded-full bg-brand-100/70" />
+        <Span className="relative flex-col h-[60px] w-[60px] items-center justify-center rounded-full bg-white shadow-card">
+          <WifiOff className="h-[28px] w-[28px] text-brand-600" strokeWidth={2.1} />
+        </Span>
+      </Div>
+      <P accessibilityRole="header" className="mt-6 text-title-md text-ink-900">You’re offline</P>
+      <P className="mt-2 max-w-[330px] text-center text-body leading-[21px] text-ink-500">
+        Check your Wi‑Fi or mobile data. We’ll reconnect automatically. Jobs you’ve already opened are still here.
       </P>
-      <Div className="mt-7 w-full max-w-[320px]">
-        <Button loading={checking} onClick={retry} icon={<RefreshCw className="h-[18px] w-[18px] text-white" strokeWidth={2.4} />}>
-          Retry
+      <Div className="mt-8 w-full max-w-[320px]">
+        <Button loading={checking} onClick={recheckConnection} icon={<RefreshCw className="h-[18px] w-[18px] text-white" strokeWidth={2.4} />}>
+          Try again
         </Button>
       </Div>
     </View>
@@ -386,9 +391,10 @@ export function useColumns() {
   return width >= 1100 ? 3 : width >= 700 ? 2 : 1;
 }
 
-/** Lays items out in equal columns on tablets (spec: responsive grid). */
-export function Grid<T>({ items, render, keyOf, gap = 12 }: { items: T[]; render: (item: T) => React.ReactNode; keyOf: (item: T) => string; gap?: number }) {
-  const cols = useColumns();
+/** Lays items out in equal columns on tablets (spec: responsive grid); `columns` fixes the count. */
+export function Grid<T>({ items, render, keyOf, gap = 12, columns }: { items: T[]; render: (item: T) => React.ReactNode; keyOf: (item: T) => string; gap?: number; columns?: number }) {
+  const auto = useColumns();
+  const cols = columns ?? auto;
   if (cols === 1) return <View style={{ gap }}>{items.map((it) => <View key={keyOf(it)}>{render(it)}</View>)}</View>;
   const rows: T[][] = [];
   for (let i = 0; i < items.length; i += cols) rows.push(items.slice(i, i + cols));

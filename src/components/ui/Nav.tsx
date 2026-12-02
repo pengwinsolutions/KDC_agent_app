@@ -1,8 +1,14 @@
 import { Btn, Div, P } from '../primitives/index'
 import React, { useContext } from 'react'
-import { ChevronLeft } from '../primitives/icons'
-import { useNav } from '../../navigation/navigation'
+import { ChevronLeft, WifiOff } from '../primitives/icons'
+import { FIELD_FLOW_ROUTES, useNav } from '../../navigation/navigation'
+import { useRoute } from '@react-navigation/native'
+import { useConnectivity } from '../../store/connectivity'
+import { useHardwareBack } from '../../hooks/useHardwareBack'
 import { DEVICE, DirectStickyHeader, InTabs } from './Screen'
+
+/** The 38pt back button reaches the 44pt minimum touch target. */
+const BACK_HIT_SLOP = 3
 
 /**
  * iOS-style navigation bar. Pinned below the Dynamic Island, translucent on
@@ -33,7 +39,11 @@ export function ScreenHeader({
   const nav = useNav()
   const dark = tone === 'dark'
   const direct = useContext(DirectStickyHeader)
-  const handleBack = onBack ?? (() => (backTo ? nav.navigate(backTo as any) : nav.back()))
+  const handleBack = onBack ?? (() => (backTo ? nav.backTo(backTo as any) : nav.back()))
+  // A screen-specific back (e.g. a step back inside the screen, or back to Home) also runs on Android's back.
+  useHardwareBack(onBack || backTo ? handleBack : null)
+  // Mid-job screens keep working offline: the notice rides under the (sticky) header.
+  const fieldFlow = FIELD_FLOW_ROUTES.includes(useRoute().name)
   return (
     <Div
       className={`${embedded ? '' : 'z-40'} ${
@@ -44,6 +54,8 @@ export function ScreenHeader({
       <Div className="relative flex-row h-[50px] items-center px-2">
         <Btn
           onPress={handleBack}
+          accessibilityLabel="Back"
+          hitSlop={BACK_HIT_SLOP}
           className={`tap flex-col h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full ${
             transparent ? 'bg-white/88 shadow-tile ' : ''
           }`}
@@ -60,6 +72,22 @@ export function ScreenHeader({
         </Div>
         <Div className="ml-auto flex-row shrink-0 items-center gap-1 pr-1">{right}</Div>
       </Div>
+      {fieldFlow && <OfflineBanner />}
+    </Div>
+  )
+}
+
+/** The app doesn't queue: work is sent when the agent taps, so the banner says to wait, not that it's saved. */
+export const OFFLINE_BANNER = 'No internet — you’ll keep your place here. Submit once you’re back online.'
+
+/** Slim, persistent notice under a mid-job screen's header while offline: the screen stays usable. */
+export function OfflineBanner() {
+  const offline = useConnectivity((s) => s.offline)
+  if (!offline) return null
+  return (
+    <Div testID="offline-banner" accessibilityRole="alert" className="flex-row items-center gap-2 bg-caution-50 px-4 py-2">
+      <WifiOff className="h-[15px] w-[15px] text-caution-700" strokeWidth={2.4} />
+      <P className="min-w-0 flex-1 text-caption font-semibold text-caution-700">{OFFLINE_BANNER}</P>
     </Div>
   )
 }
@@ -77,11 +105,14 @@ export function LargeHeader({
   right?: React.ReactNode
 }) {
   const nav = useNav()
+  useHardwareBack(onBack)
   return (
     <Div className="bg-white px-5 pb-4" style={{ marginTop: -DEVICE.safeTop, paddingTop: DEVICE.safeTop }}>
       <Div className="flex-row h-[50px] items-center justify-between">
         <Btn
           onPress={onBack ?? nav.back}
+          accessibilityLabel="Back"
+          hitSlop={BACK_HIT_SLOP}
           className="tap -ml-2 flex-col h-[38px] w-[38px] items-center justify-center rounded-full"
         >
           <ChevronLeft className="h-[23px] w-[23px] text-ink-800" strokeWidth={2.4} />

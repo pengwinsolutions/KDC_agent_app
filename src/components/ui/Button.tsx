@@ -1,7 +1,8 @@
 import { Btn, Div, Span } from '../primitives/index'
 import React from 'react'
 import { footerInset } from './Screen'
-import { Loader2 } from '../primitives/icons'
+import { Loader } from './Loader'
+import { colors } from '../primitives/tokens'
 
 type Variant = 'primary' | 'secondary' | 'tertiary' | 'text' | 'danger' | 'success' | 'onDark' | 'light'
 type Size = 'lg' | 'md' | 'sm'
@@ -18,6 +19,18 @@ const variants: Record<Variant, string> = {
   success: 'bg-vital-600 text-white active:bg-vital-700',
   onDark: 'bg-white/14 text-white ring-1 ring-inset  ring-white/22  active:bg-white/22',
   light: 'bg-white text-ink-900 shadow-[0_8px_24px_-10px_rgba(0,0,0,.6)] active:bg-ink-50',
+}
+
+/** The loader's colour on each variant: white on filled buttons, the label colour elsewhere. */
+const loaderColor: Record<Variant, string> = {
+  primary: colors.white,
+  secondary: colors['brand-700'],
+  tertiary: colors['brand-600'],
+  text: colors['brand-600'],
+  danger: colors.white,
+  success: colors.white,
+  onDark: colors.white,
+  light: colors['brand-600'],
 }
 
 const sizes: Record<Size, string> = {
@@ -53,7 +66,7 @@ export function Button({
       {...rest}
     >
       {loading ? (
-        <Loader2 className="h-[18px] w-[18px] animate-spinSlow" />
+        <Loader size="sm" color={loaderColor[variant]} />
       ) : (
         <>
           {icon}
@@ -103,7 +116,7 @@ export function IconButton({
 export function StickyBar({
   children,
   className = '',
-  blur = true,
+  blur: _blur = true,
 }: {
   children: React.ReactNode
   className?: string
@@ -112,7 +125,8 @@ export function StickyBar({
   return (
     <Div
       className={`absolute inset-x-0 bottom-0 z-30 border-t border-ink-100 px-5 pt-3.5 ${
-        blur ? 'bg-white/92 ' : 'bg-white'
+        // Solid: React Native has no backdrop blur, so a see-through bar shows the page behind it.
+        'bg-white'
       } ${className}`}
       style={{ paddingBottom: footerInset() }}
     >

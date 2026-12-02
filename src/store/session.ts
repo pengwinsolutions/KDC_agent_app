@@ -25,6 +25,8 @@ interface SessionState {
   ensureInstallId: () => string;
   bumpUnread: () => void;
   resetUnread: () => void;
+  /** The server's count (the badge follows the inbox, not only this phone's pushes). */
+  setUnread: (n: number) => void;
 }
 
 export const useSession = create<SessionState>()(
@@ -44,6 +46,7 @@ export const useSession = create<SessionState>()(
       },
       bumpUnread: () => set((s) => ({ unread: s.unread + 1 })),
       resetUnread: () => set({ unread: 0 }),
+      setUnread: (n) => set({ unread: Math.max(0, Math.floor(n) || 0) }),
     }),
     {
       name: 'agent-session',

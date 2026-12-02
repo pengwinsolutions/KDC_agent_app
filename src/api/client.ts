@@ -15,6 +15,7 @@ import { handle as mockHandle } from './mockServer';
 import { useSession } from '../store/session';
 import { clearRefreshToken, loadRefreshToken, saveRefreshToken } from '../store/secure';
 import { API_CONFIG } from './config';
+import { isOffline } from '../store/connectivity';
 
 export { API_CONFIG };
 
@@ -29,6 +30,8 @@ const NETWORK = 'Something went wrong. Check your connection and try again.';
 const OFFLINE = __DEV__
   ? `Can’t reach the KDC+ server at ${API_CONFIG.baseUrl}. Start the backend (npm run start:dev in KDC_backend); on an Android device, also run npm run api:reverse.`
   : 'Can’t reach KDC+. Check your connection and try again.';
+/** Live: the call failed because the device itself has no connection. */
+export const NO_INTERNET = 'You’re offline. Check your Wi‑Fi or mobile data and try again.';
 /** Live: the server answered but failed (5xx), so the connection is fine. */
 const SERVER_DOWN = 'KDC+ is having trouble right now. Please try again in a few minutes.';
 
@@ -81,6 +84,8 @@ interface BackendEnvelope<T> {
   errors?: Record<string, string[]> | null;
 }
 
+const UPLOAD_TIMEOUT_MS = 60_000;
+
 async function http<T>(method: Method, path: string, body: unknown, token: string | null): Promise<{ status: number; json: BackendEnvelope<T> | null }> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -88,7 +93,8 @@ async function http<T>(method: Method, path: string, body: unknown, token: strin
   const form = typeof FormData !== 'undefined' && body instanceof FormData;
   if (body !== undefined && !form) headers['Content-Type'] = 'application/json';
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), API_CONFIG.timeoutMs);
+  // A photo over a slow mobile link takes longer than an API call: uploads get at least a minute.
+  const timer = setTimeout(() => ctrl.abort(), form ? Math.max(API_CONFIG.timeoutMs, UPLOAD_TIMEOUT_MS) : API_CONFIG.timeoutMs);
   try {
     const r = await fetch(`${API_CONFIG.baseUrl}/${path.replace(/^\/+/, '')}`, {
       method,
@@ -186,11 +192,13 @@ export async function liveRequest<T = any>(method: Method, path: string, body?: 
       }
     }
     if (res.status >= 200 && res.status < 300) return { code: 0, message: res.json?.message, data: res.json?.data as T };
+    // 429: the server's words say how long to wait (e.g. "Please wait 20 seconds before requesting another code.").
     const message =
-      res.status === 403 ? (res.json?.message ?? 'You can’t do this.') : res.status === 429 ? 'Too many attempts. Please wait a moment and try again.' : res.status >= 500 ? ((res.status === 503 && res.json?.message) || SERVER_DOWN) : (firstFieldError(res.json?.errors) ?? res.json?.message ?? SERVER_DOWN);
-    return { code: 1, message, data: res.json?.data as T };
+      res.status === 403 ? (res.json?.message ?? 'You can’t do this.') : res.status === 429 ? (res.json?.message || 'Too many attempts. Please wait a moment and try again.') : res.status >= 500 ? ((res.status === 503 && res.json?.message) || SERVER_DOWN) : (firstFieldError(res.json?.errors) ?? res.json?.message ?? SERVER_DOWN);
+    return { code: 1, message, data: res.json?.data as T, status: res.status };
   } catch {
-    return { code: 1, message: OFFLINE };
+    // The device has no connection (NetInfo): say so plainly; otherwise the server is unreachable.
+    return { code: 1, message: isOffline() ? NO_INTERNET : OFFLINE, status: 0 };
   }
 }
 

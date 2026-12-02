@@ -1,9 +1,10 @@
 /** The live layer (src/api/live.ts, src/api/client.ts) against a fake backend. */
 jest.mock('../src/api/config', () => ({ API_CONFIG: { useMock: false, baseUrl: 'https://api.test/api/v1', timeoutMs: 5000 } }));
 
-import { codeOf, idOf, servicesOf, toBooking, toDelivery, tubeOf, type ApiBooking, type ApiDelivery } from '../src/api/live';
+import { codeOf, idOf, NOT_REGISTERED, servicesOf, toBooking, toDelivery, tubeOf, type ApiBooking, type ApiDelivery } from '../src/api/live';
 import { liveRequest, refreshSession, restoreSession, setSessionExpiredHandler } from '../src/api/client';
 import { Auth, Bookings, Deliveries, Notifications, Profile } from '../src/api/endpoints';
+import { isPatientDone, patientSlots, patientsOf } from '../src/domain/rules';
 import { useSession } from '../src/store/session';
 import { loadRefreshToken, saveRefreshToken } from '../src/store/secure';
 
@@ -153,6 +154,32 @@ describe('client', () => {
   });
 });
 
+describe('sign-in messages', () => {
+  it('an unregistered number is told to contact operations; inactive, blocked and waits are the server’s words', async () => {
+    replies.push(() => ({ status: 404, body: { code: 0, message: 'Please contact admin for registration.' } }));
+    replies.push(() => ({ status: 403, body: { code: 0, message: 'This account is inactive. Contact KDC+ operations.' } }));
+    replies.push(() => ({ status: 403, body: { code: 0, message: 'Your account has been blocked. Please contact KDC+ support.' } }));
+    replies.push(() => ({ status: 429, body: { code: 0, message: 'Please wait 23 seconds before requesting another code.' } }));
+    replies.push(() => ok({ codeLength: 4, expiresInSeconds: 300, resendAfterSeconds: 45 }, 'Code sent'));
+    expect(await Auth.sendOtp('9848095001')).toMatchObject({ code: 1, status: 404, message: NOT_REGISTERED });
+    expect(NOT_REGISTERED).toMatch(/isn’t registered.*Contact KDC\+ operations/);
+    expect(await Auth.sendOtp('9848095001')).toMatchObject({ code: 1, message: 'This account is inactive. Contact KDC+ operations.' });
+    expect(await Auth.sendOtp('9848095001')).toMatchObject({ code: 1, message: 'Your account has been blocked. Please contact KDC+ support.' });
+    expect(await Auth.sendOtp('9848095001')).toMatchObject({ code: 1, status: 429, message: 'Please wait 23 seconds before requesting another code.' });
+    expect(await Auth.sendOtp('9848095001')).toMatchObject({ code: 0, data: { resendAfterSeconds: 45 } });
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ accountType: 'agent', mobile: '9848095001' });
+  });
+
+  it('a wrong, expired or locked code is the server’s words, not a generic one', async () => {
+    replies.push(() => ({ status: 422, body: { code: 0, message: 'Incorrect code. 2 attempts left.', errors: { code: ['Incorrect code. 2 attempts left.'] } } }));
+    replies.push(() => ({ status: 422, body: { code: 0, message: 'This code has expired. Request a new one.', errors: { code: ['This code has expired. Request a new one.'] } } }));
+    replies.push(() => new Error('offline'));
+    expect(await Auth.verifyOtp('9848095001', '0000')).toMatchObject({ code: 1, message: 'Incorrect code. 2 attempts left.' });
+    expect(await Auth.verifyOtp('9848095001', '0000')).toMatchObject({ code: 1, message: 'This code has expired. Request a new one.' });
+    expect(await Auth.verifyOtp('9848095001', '0000')).toMatchObject({ code: 1, status: 0, message: expect.stringContaining('Can’t reach') });
+  });
+});
+
 describe('live booking flows', () => {
   beforeEach(() => useSession.setState({ token: 'kdc_at_x' }));
 
@@ -169,6 +196,72 @@ describe('live booking flows', () => {
     expect(await Bookings.setStatus(idOf('KDC-DX-CGJ59B5F'), 'ONGOING')).toMatchObject({ code: 0 });
     replies.push(() => ok(booking({ codeLocked: true })));
     expect(await Bookings.setStatus(idOf('KDC-DX-CGJ59B5F'), 'ONGOING', '1111')).toMatchObject({ code: 1, message: expect.stringContaining('operations') });
+  });
+
+  it('a recollection of a cash booking already paid and partly refunded (a person dropped) asks for no payment', async () => {
+    const id = idOf('KDC-DX-CGJ59B5F');
+    const b = booking({ status: 'collecting', appStatus: 'ONGOING', paymentType: 'cash', paymentStatus: 'partially_refunded', cashDue: 0 });
+    expect(toBooking(b).payment_status).toBe(1);
+    replies.push(() => ok(b));
+    expect(await Bookings.setStatus(id, 'PAID')).toMatchObject({ code: 0, data: { payment_status: 1 } });
+    expect(calls.filter((c) => c.url.endsWith('/payment'))).toHaveLength(0);
+  });
+
+  it('a cash retry after “complete” succeeded and “paid” failed goes straight to the payment', async () => {
+    const id = idOf('KDC-DX-CGJ59B5F');
+    const done = booking({ status: 'sample_collected', appStatus: 'COMPLETED', paymentType: 'cash', paymentStatus: 'unpaid', cashDue: 0 });
+    // The payment screen's steps again: collection started (no code needed now), completed (no-op), then paid.
+    replies.push(() => ok(done));
+    expect(await Bookings.setStatus(id, 'ONGOING', '')).toMatchObject({ code: 0, data: { booking_status: 'COMPLETED' } });
+    replies.push(() => ok(done));
+    expect(await Bookings.setStatus(id, 'COMPLETED')).toMatchObject({ code: 0 });
+    replies.push(() => ok(done), (url, init) => {
+      expect(url).toContain('agent/bookings/KDC-DX-CGJ59B5F/payment');
+      expect(JSON.parse(init.body as string)).toEqual({ method: 'cash' });
+      return ok({ ...done, paymentStatus: 'paid' });
+    });
+    expect(await Bookings.setStatus(id, 'PAID')).toMatchObject({ code: 0, data: { payment_status: 1 } });
+    replies.push(() => ok({ ...done, paymentStatus: 'paid' }));
+    expect(await Bookings.setStatus(id, 'PAID')).toMatchObject({ code: 0 });
+    expect(calls.filter((c) => c.url.endsWith('/status'))).toHaveLength(0);
+    // Completing from collection still posts the status.
+    replies.push(() => ok(booking({ status: 'collecting', appStatus: 'ONGOING' })), (url, init) => {
+      expect(url).toContain('agent/bookings/KDC-DX-CGJ59B5F/status');
+      expect(JSON.parse(init.body as string)).toEqual({ status: 'sample_collected' });
+      return ok(done);
+    });
+    expect(await Bookings.setStatus(id, 'COMPLETED')).toMatchObject({ code: 0 });
+  });
+
+  it('UPI QR: the server’s QR; refused because the money is already in, it is paid', async () => {
+    const cash = booking({ status: 'collecting', appStatus: 'ONGOING', paymentType: 'cash', paymentStatus: 'unpaid', cashDue: 0 });
+    replies.push((url, init) => {
+      expect(url).toBe('https://api.test/api/v1/agent/bookings/KDC-DX-CGJ59B5F/payment-qr');
+      expect(JSON.parse(String(init.body))).toEqual({ cashDue: false });
+      return ok({ imageUrl: 'https://rzp.io/qr/1', amount: 698, status: 'created' });
+    });
+    expect(await Bookings.paymentQr('KDC-DX-CGJ59B5F')).toMatchObject({ code: 0, data: { qr_image: 'https://rzp.io/qr/1', amount: 698, status: 'created' } });
+    // Paid while the sheet was closed: 409, and the booking says paid.
+    replies.push(() => ({ status: 409, body: { code: 0, message: 'This booking is already paid.', data: null, errors: null } }), () => ok({ ...cash, paymentStatus: 'paid' }));
+    expect(await Bookings.paymentQr('KDC-DX-CGJ59B5F')).toMatchObject({ code: 0, data: { status: 'paid', amount: 698 } });
+    replies.push(() => ({ status: 409, body: { code: 0, message: 'Nothing is due.', data: null, errors: null } }), () => ok({ ...cash, cashDue: 349, cashDueCollected: true }));
+    expect(await Bookings.paymentQr('KDC-DX-CGJ59B5F', true)).toMatchObject({ code: 0, data: { status: 'paid', amount: 349 } });
+    // Any other refusal is the server's words.
+    replies.push(() => ({ status: 503, body: { code: 0, message: 'Online payments aren’t available right now.', data: null, errors: null } }), () => ok(cash));
+    expect(await Bookings.paymentQr('KDC-DX-CGJ59B5F')).toMatchObject({ code: 1 });
+  });
+
+  it('keeps each person’s own tubes, so one person’s tubes are never asked of another', () => {
+    const b = toBooking(booking({ people: [
+      { id: 41, name: 'Rahul Verma', gender: 'male', age: 35, addedByAgent: false, tests: ['CBC', 'Urine Routine'], requiredTubes: ['EDTA', 'URN'], samples: [{ tube: 'EDTA', barcode: 'A1' }] },
+      { id: 42, name: 'Meena Verma', gender: 'female', age: 60, addedByAgent: false, tests: ['Lipid Profile'], requiredTubes: ['SST'], samples: [{ tube: 'SST', barcode: 'B1' }] },
+    ] }));
+    expect(b.lab_samples.map((s) => s.sample_code)).toEqual(['EDTA', 'SST']);
+    const [rahul, meena] = patientsOf(b);
+    expect(patientSlots(b, rahul).map((s) => s.code)).toEqual(['EDTA', 'URN']);
+    expect(patientSlots(b, meena).map((s) => s.code)).toEqual(['SST']);
+    // Rahul's urine is still missing; Meena has her whole set.
+    expect([isPatientDone(rahul), isPatientDone(meena)]).toEqual([false, true]);
   });
 
   it('samples go to the right person with tube types; cash due already settled is fine', async () => {
@@ -351,8 +444,119 @@ describe('live delivery flows', () => {
 
   it('inbox rows about a delivery carry its order code', async () => {
     replies.push(() => ok({ rows: [{ id: 9, event: 'agent.delivery_assigned', title: 'New delivery', body: 'x', data: { type: 'delivery', code: 'KDC-PH-AB12CD34' }, unread: true, createdAt: '2026-11-25T08:00:00.000Z' }], total: 1, page: 1, pageSize: 20 }));
-    replies.push(() => ok({ updated: 1 }));
     const r = await Notifications.page(1);
     expect(r.data!.data[0]).toMatchObject({ target: 'delivery', delivery_code: 'KDC-PH-AB12CD34', booking_id: undefined });
+  });
+});
+
+describe('inbox, support and cash', () => {
+  beforeEach(() => useSession.setState({ token: 'kdc_at_x' }));
+
+  it('opening the inbox reads nothing; a row is read when opened, and the badge takes the server’s count', async () => {
+    replies.push(() => ok({ rows: [{ id: 11, event: 'agent.support_replied', title: 'Support replied', body: 'x', data: { type: 'support_ticket', code: 'KDC-ST-000123' }, unread: true, createdAt: '2026-11-25T08:00:00.000Z' }], total: 1, page: 1, pageSize: 20 }));
+    const r = await Notifications.page(1);
+    expect(calls).toHaveLength(1);
+    expect(r.data!.data[0]).toMatchObject({ target: 'support_ticket', ticket_code: 'KDC-ST-000123', booking_id: undefined, read_flag: 0 });
+
+    replies.push((url, init) => {
+      expect(url).toBe('https://api.test/api/v1/me/notifications/11/read');
+      expect(JSON.parse(String(init.body))).toEqual({ read: true });
+      return ok({ unread: 4 });
+    });
+    expect(await Notifications.markRead(11)).toMatchObject({ code: 0, data: { unread: 4 } });
+    replies.push((url) => {
+      expect(url).toBe('https://api.test/api/v1/me/notifications/unread-count');
+      return ok({ unread: 2 });
+    });
+    expect(await Notifications.unreadCount()).toMatchObject({ code: 0, data: { unread: 2 } });
+    replies.push((url, init) => {
+      expect(`${init.method} ${url}`).toBe('POST https://api.test/api/v1/me/notifications/read-all');
+      return ok({ updated: 2, unread: 0 });
+    });
+    expect(await Notifications.readAll()).toMatchObject({ code: 0, data: { unread: 0 } });
+  });
+
+  it('lists the agent’s requests, opens the thread and replies', async () => {
+    const { Help } = require('../src/api/endpoints') as typeof import('../src/api/endpoints');
+    const ticket = { id: 'KDC-ST-000123', subject: 'Payment problem', category: 'Payments & Refunds', priority: 'Medium', status: 'waiting', statusText: 'Waiting for your reply', created: '2026-11-25T08:00:00.000Z', updated: '2026-11-25T09:00:00.000Z' };
+    replies.push((url) => {
+      expect(url).toBe('https://api.test/api/v1/me/support-tickets?page=1&limit=20');
+      return ok({ rows: [ticket], total: 21, page: 1, pageSize: 20 });
+    });
+    expect(await Help.tickets(1)).toMatchObject({ code: 0, data: { data: [{ id: 'KDC-ST-000123', statusText: 'Waiting for your reply' }], current_page: 1, last_page: 2 } });
+
+    const thread = [
+      { id: 1, from: 'requester', name: 'Ravi Kumar', text: 'The QR did not load', attachments: [], at: '2026-11-25T08:00:00.000Z' },
+      { id: 2, from: 'support', name: 'KDC+ Support', text: 'Which booking?', attachments: [], at: '2026-11-25T09:00:00.000Z' },
+    ];
+    replies.push((url) => {
+      expect(url).toBe('https://api.test/api/v1/me/support-tickets/KDC-ST-000123');
+      return ok({ ...ticket, thread });
+    });
+    expect((await Help.ticket('KDC-ST-000123')).data!.thread[1]).toMatchObject({ from: 'support', text: 'Which booking?' });
+
+    replies.push((url, init) => {
+      expect(`${init.method} ${url}`).toBe('POST https://api.test/api/v1/me/support-tickets/KDC-ST-000123/messages');
+      expect(JSON.parse(String(init.body))).toEqual({ text: 'KDC-DX-CGJ59B5F' });
+      return ok({ ...ticket, status: 'in_progress', statusText: 'In progress', thread: [...thread, { id: 3, from: 'requester', name: 'Ravi Kumar', text: 'KDC-DX-CGJ59B5F', attachments: [], at: '2026-11-25T09:05:00.000Z' }] });
+    });
+    const r = await Help.reply('KDC-ST-000123', '  KDC-DX-CGJ59B5F ');
+    expect(r.data).toMatchObject({ status: 'in_progress' });
+    expect(r.data!.thread).toHaveLength(3);
+  });
+
+  it('a request goes to the category its subject is about', async () => {
+    const { Help } = require('../src/api/endpoints') as typeof import('../src/api/endpoints');
+    const { ticketCategory } = require('../src/api/live') as typeof import('../src/api/live');
+    expect(['Booking issue', 'Delivery issue', 'Payment problem', 'Test results', 'App not working', 'Other', 'Tube shortage'].map(ticketCategory)).toEqual([
+      'Sample Collection', 'Pharmacy', 'Payments & Refunds', 'Diagnostics', 'Other', 'Other', 'Sample Collection',
+    ]);
+    replies.push((url, init) => {
+      expect(JSON.parse(String(init.body))).toEqual({ subject: 'Delivery issue', category: 'Pharmacy', description: 'Parcel seal was broken at pickup' });
+      return ok({ id: 'KDC-ST-000124' });
+    });
+    expect((await Help.request('Delivery issue', 'Parcel seal was broken at pickup')).code).toBe(0);
+  });
+
+  it('rejecting a booking sends the agent’s reason (none: an empty body)', async () => {
+    replies.push((url, init) => {
+      expect(url).toBe('https://api.test/api/v1/agent/bookings/KDC-DX-CGJ59B5F/reject');
+      expect(JSON.parse(String(init.body))).toEqual({ reason: 'Vehicle problem' });
+      return ok({ code: 'KDC-DX-CGJ59B5F', status: 'REJECTED' });
+    });
+    expect((await Bookings.setStatus(idOf('KDC-DX-CGJ59B5F'), 'REJECTED', undefined, 'Vehicle problem')).code).toBe(0);
+    replies.push((_url, init) => {
+      expect(JSON.parse(String(init.body))).toEqual({});
+      return ok({ code: 'KDC-DX-CGJ59B5F', status: 'REJECTED' });
+    });
+    expect((await Bookings.setStatus(idOf('KDC-DX-CGJ59B5F'), 'REJECTED')).code).toBe(0);
+  });
+
+  it('cash in hand comes from GET agent/cash', async () => {
+    replies.push((url) => {
+      expect(url).toBe('https://api.test/api/v1/agent/cash');
+      return ok({ cashInHand: 1250, labCollected: 900, codCollected: 486, deposited: 136, adjusted: 0, lastDepositAt: null });
+    });
+    expect(await Profile.cash()).toMatchObject({ code: 0, data: { cashInHand: 1250, codCollected: 486 } });
+  });
+});
+
+describe('public config', () => {
+  it('uses the server’s support number and code length, keeping the built-in ones if it can’t be loaded', async () => {
+    const { useAppConfig, DEFAULT_OTP_LENGTH } = require('../src/store/appConfig') as typeof import('../src/store/appConfig');
+    const builtIn = useAppConfig.getState().supportPhone;
+    replies.push(() => ({ status: 503, body: { code: 0, message: 'Down' } }));
+    await useAppConfig.getState().load();
+    expect(useAppConfig.getState()).toMatchObject({ supportPhone: builtIn, otpLength: DEFAULT_OTP_LENGTH, loaded: false });
+
+    replies.push((url, init) => {
+      expect(url).toBe('https://api.test/api/v1/config/public?app=agent');
+      expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
+      return ok({ app: { supportPhone: '+911800000000' }, auth: { otpLength: 6 } });
+    });
+    await useAppConfig.getState().load();
+    expect(useAppConfig.getState()).toMatchObject({ supportPhone: '+911800000000', otpLength: 6, loaded: true });
+    await useAppConfig.getState().load(); // once per launch
+    expect(calls.filter((c) => c.url.includes('config/public'))).toHaveLength(2);
   });
 });

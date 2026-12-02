@@ -1,21 +1,23 @@
 /** Collect Payment (spec 5): booking and cash-due modes, UPI QR, confirm sequence, success. */
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View } from 'react-native';
 import { Div, P, Span } from '../components/primitives/index';
 import { AlertTriangle, Banknote, Check, CheckCircle2, Home, QrCode, UserPlus, X } from '../components/primitives/icons';
 import { Screen, DEVICE, solidBarInset } from '../components/ui/Screen';
 import { ScreenHeader } from '../components/ui/Nav';
+import { PageLoader } from '../components/ui/Loader';
 import { Button, StickyBar } from '../components/ui/Button';
 import { Card, KeyValue, Divider } from '../components/ui/Display';
-import { Skeleton, StateBlock } from '../components/ui/Feedback';
+import { StateBlock } from '../components/ui/Feedback';
 import { UpiSheet } from '../components/agent/UpiSheet';
 import { useNav, useParams } from '../navigation/navigation';
 import { useFocusFetch } from '../hooks/useFocusFetch';
 import { Bookings } from '../api/endpoints';
 import { showToast } from '../store/toast';
-import { cashDuePending, formatDate, rupee } from '../domain/rules';
+import { cashDuePending, formatDate, normaliseStatus, rupee, STATUS_ORDER } from '../domain/rules';
 import { markDueCleared } from './collection';
-import type { Booking } from '../domain/types';
+import type { Booking, BookingStatus } from '../domain/types';
+import { useHardwareBack } from '../hooks/useHardwareBack';
 
 type Method = 'Cash' | 'UPI / QR';
 type Outcome = { kind: 'completed' | 'collected'; method: Method; booking: Booking; amount: number };
@@ -27,6 +29,8 @@ export function CollectPaymentScreen() {
   const [busy, setBusy] = useState(false);
   const [upi, setUpi] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
+  /** The furthest step a confirm got to: a retry skips what is done (no collection code is asked for again). */
+  const reached = useRef<BookingStatus | null>(null);
 
   const dueMode = mode === 'cash_due';
   const amount = booking ? (dueMode ? booking.cash_due : booking.amount) : 0;
@@ -46,15 +50,21 @@ export function CollectPaymentScreen() {
         setOutcome({ kind: 'collected', method, booking, amount });
         return;
       }
-      if (!dueMode) {
+      const rank = (st: string | null) => STATUS_ORDER.indexOf(normaliseStatus(st) as BookingStatus);
+      const past = (step: BookingStatus) => Math.max(rank(booking.booking_status), rank(reached.current)) >= rank(step);
+      if (!dueMode && !past('ONGOING')) {
         const r = await Bookings.setStatus(booking.id, 'ONGOING', booking.agent_otp);
         if (r.code !== 0) return showToast(r.message || 'Couldn’t update the booking. Tap again to retry.', 'critical');
       }
-      const done = await Bookings.setStatus(booking.id, 'COMPLETED');
-      if (done.code !== 0) return showToast(done.message || 'Couldn’t complete the booking. Tap again to retry.', 'critical');
+      if (!past('COMPLETED')) {
+        const done = await Bookings.setStatus(booking.id, 'COMPLETED');
+        if (done.code !== 0) return showToast(done.message || 'Couldn’t complete the booking. Tap again to retry.', 'critical');
+        reached.current = 'COMPLETED';
+      }
       if (!dueMode) {
         const paid = await Bookings.setStatus(booking.id, 'PAID');
         if (paid.code !== 0) return showToast(paid.message || 'Couldn’t mark the booking paid. Tap again to retry.', 'critical');
+        reached.current = 'PAID';
       }
       setUpi(false);
       setOutcome({ kind: 'completed', method, booking, amount });
@@ -63,6 +73,8 @@ export function CollectPaymentScreen() {
     }
   };
 
+  // Android back while a confirm is being recorded would leave it half-done: held until it settles.
+  useHardwareBack(busy ? () => true : null);
   if (outcome) return <PaymentDone outcome={outcome} onHome={() => nav.resetTo('home')} onBack={() => (returnTo ? nav.back() : nav.back())} />;
 
   if (loading || !booking) {
@@ -73,10 +85,7 @@ export function CollectPaymentScreen() {
           {error ? (
             <StateBlock icon={<X className="h-[26px] w-[26px]" strokeWidth={2.2} />} tone="critical" title="Couldn’t load the booking" body={error} />
           ) : (
-            <>
-              <Skeleton className="h-[120px] w-full" rounded={18} />
-              <Skeleton className="h-[160px] w-full" rounded={18} />
-            </>
+            <PageLoader label="Loading booking" />
           )}
         </Div>
       </Screen>
@@ -174,6 +183,8 @@ export function CollectPaymentScreen() {
 
 function PaymentDone({ outcome, onHome, onBack }: { outcome: Outcome; onHome: () => void; onBack: () => void }) {
   const completed = outcome.kind === 'completed';
+  // Done: back doesn't return to the payment (or a closed booking's collection) screen.
+  useHardwareBack(completed ? onHome : onBack);
   return (
     <Screen background="bg-white" padBottom={false}>
       <Div className="mx-auto w-full max-w-[560px] flex-1 items-center px-6 pt-16">

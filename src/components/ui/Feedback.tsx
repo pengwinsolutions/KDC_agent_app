@@ -2,9 +2,9 @@ import { Btn, Div, P, Span } from '../primitives/index'
 import React, { useEffect, useRef, useState } from 'react'
 import { Dimensions, Keyboard, Modal as RNModal, Platform, View } from 'react-native'
 import { FrameBox } from './DeviceFrame'
-import { Check, X, Info, AlertTriangle, Loader2 } from '../primitives/icons'
+import { Check, X, Info, AlertTriangle } from '../primitives/icons'
+import { Loader } from './Loader'
 import { DEVICE } from './Screen'
-import { EcgLine } from './Logo'
 
 /* ---------------------------------------------------------------- Skeleton */
 
@@ -91,25 +91,14 @@ export function StateBlock({
 /* ---------------------------------------------------------------- Loading */
 
 export function LoadingState({ label = 'Loading' }: { label?: string }) {
-  return (
-    <Div className=" flex-col items-center">
-      <Div className="relative flex-col h-[76px] w-[76px] items-center justify-center">
-        <Span className="absolute inset-0 animate-pulseRing rounded-full bg-brand-600/18" />
-        <Span className="absolute inset-0 animate-pulseRing rounded-full bg-brand-600/18 [animation-delay:.7s]" />
-        <Span className="relative flex-col h-[52px] w-[52px] items-center justify-center rounded-full bg-white shadow-card">
-          <Loader2 className="h-[22px] w-[22px] animate-spinSlow text-brand-600" strokeWidth={2.6} />
-        </Span>
-      </Div>
-      <P className="mt-5 text-body font-medium text-ink-500">{label}</P>
-    </Div>
-  )
+  return <Loader size="lg" label={label} />
 }
 
 /** Brand-owned loading moment used on payment / connection screens. */
 export function EcgLoader({ label, sub }: { label: string; sub?: string }) {
   return (
     <Div className=" flex-col items-center text-center">
-      <EcgLine animate width={240} height={34} stroke="#0068C8" />
+      <Loader size="lg" accessibilityLabel={label} />
       <P className="mt-6 text-title-sm text-ink-900">{label}</P>
       {sub && <P className="mt-1.5 max-w-[270px] text-body text-ink-500">{sub}</P>}
     </Div>

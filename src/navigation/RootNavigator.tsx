@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { Linking, StatusBar } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { devLaunchScreen, devLink, navigationRef, resetAction, resetRoot } from './navigation';
+import { devLaunchScreen, devLink, navigationRef, resetAction, resetRoot, syncActiveRoute } from './navigation';
 import type { RouteName } from './routes';
 import * as Auth from '../screens/auth';
 import { HomeScreen } from '../screens/home';
@@ -14,7 +14,9 @@ import * as Account from '../screens/account';
 import { setSessionExpiredHandler } from '../api/client';
 import { flushPendingPush, pausePush, startPush } from '../notifications/push';
 import { useSession } from '../store/session';
+import { useAppConfig } from '../store/appConfig';
 import { showToast } from '../store/toast';
+import { startConnectivity } from '../store/connectivity';
 
 const Stack = createNativeStackNavigator();
 
@@ -33,6 +35,8 @@ export const SCREENS: { name: RouteName; component: React.ComponentType<any>; ti
   { name: 'delivery-details', component: DeliveryDetailsScreen, title: 'Delivery Details' },
   { name: 'notifications', component: Account.NotificationsScreen, title: 'Notifications' },
   { name: 'help', component: Account.HelpScreen, title: 'Need Help' },
+  { name: 'tickets', component: Account.TicketsScreen, title: 'My Requests' },
+  { name: 'ticket', component: Account.TicketScreen, title: 'Support Request' },
   { name: 'policy', component: Account.PolicyScreen, title: 'Policy' },
 ];
 
@@ -74,10 +78,14 @@ export function RootNavigator() {
   useDevDeepLink();
   usePush();
   useEffect(() => {
+    // Live: the server's support number and sign-in code length (built-in values until then, or if it fails).
+    useAppConfig.getState().load().catch(() => {});
+    const stopConnectivity = startConnectivity();
     setSessionExpiredHandler(() => {
       showToast('Your session has expired. Please log in again.', 'critical');
       resetRoot('login');
     });
+    return stopConnectivity;
   }, []);
 
   return (
@@ -87,8 +95,12 @@ export function RootNavigator() {
         const id = devLaunchScreen();
         if (id) navigationRef.dispatch(resetAction(id));
         flushPendingPush();
+        syncActiveRoute();
       }}
-      onStateChange={flushPendingPush}
+      onStateChange={() => {
+        flushPendingPush();
+        syncActiveRoute();
+      }}
     >
       <StatusBar barStyle="dark-content" />
       <Stack.Navigator

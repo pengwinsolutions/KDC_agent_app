@@ -1,10 +1,12 @@
 /** Splash, Login and OTP (spec 4.1–4.3). */
 import React, { useEffect, useState } from 'react';
+import { MOBILE_FIELD_MAX, mobileInput, mobileProblem } from '../utils/mobileInput';
 import { Linking } from 'react-native';
 import { Btn, Div, P, Span, TextField } from '../components/primitives/index';
 import { FlaskConical, Info, Lock, Phone, ShieldCheck } from '../components/primitives/icons';
 import { Screen, DEVICE, solidBarInset } from '../components/ui/Screen';
 import { Button } from '../components/ui/Button';
+import { Loader } from '../components/ui/Loader';
 import { OtpInput } from '../components/ui/Inputs';
 import { EcgLine, Logo } from '../components/ui/Logo';
 import { isDevLaunch, useNav, useParams } from '../navigation/navigation';
@@ -12,6 +14,7 @@ import { useSession } from '../store/session';
 import { Auth, LIVE } from '../api/endpoints';
 import { rearmLogout, restoreSession } from '../api/client';
 import { showToast } from '../store/toast';
+import { useAppConfig } from '../store/appConfig';
 import { AGENT_MOBILE, DEMO_OTP, WEBSITE } from '../mock-data/seed';
 
 /** "For field agents" — the mark that separates this build from the other KDC+ apps. */
@@ -56,6 +59,9 @@ export function SplashScreen() {
           <Div className="mt-6">
             <AgentMark />
           </Div>
+          <Div className="mt-10">
+            <Loader size="md" accessibilityLabel="Starting KDC+ Agent" />
+          </Div>
         </Div>
         <Div className="absolute inset-x-0 flex-col items-center" style={{ bottom: DEVICE.safeBottom + 28 + solidBarInset() }}>
           <P className="text-micro font-medium uppercase tracking-[.12em] text-ink-300">KDC Healthcare · India</P>
@@ -74,16 +80,17 @@ export function LoginScreen() {
   const [sending, setSending] = useState(false);
 
   const submit = async () => {
+    if (sending) return;
     const m = mobile.replace(/\D/g, '');
-    if (!m) return setError('Enter Your Mobile Number');
-    if (m.length !== 10) return setError('Enter the 10-digit mobile number');
+    const problem = mobileProblem(m);
+    if (problem) return setError(problem);
     setError(null);
     setSending(true);
     const res = await Auth.sendOtp(m);
     setSending(false);
-    if (res.code === 0) nav.navigate('otp', { params: { mobile: m } });
-    // The server's reason: unregistered number (404), wait before resending (429), offline or server down.
-    else setError(res.message || 'Please contact admin for registration.');
+    if (res.code === 0) nav.navigate('otp', { params: { mobile: m, resendIn: resendSeconds(res.data) } });
+    // The server's reason: not registered (404), inactive or blocked (403), wait before resending (429), offline or server down.
+    else setError(res.message || 'Couldn’t send the code. Please try again.');
   };
 
   return (
@@ -109,12 +116,14 @@ export function LoginScreen() {
             <TextField
               inputMode="numeric"
               keyboardType="number-pad"
-              maxLength={10}
+              maxLength={MOBILE_FIELD_MAX}
               value={mobile}
               placeholder="10-digit mobile"
               onChangeText={(v: string) => {
-                setMobile(v.replace(/\D/g, '').slice(0, 10));
-                setError(null);
+                const next = mobileInput(v);
+                setMobile(next);
+                // Inline: a wrong first digit is wrong however the number goes on; length is checked on submit.
+                setError(next && !/^[6-9]/.test(next) ? mobileProblem(next) : null);
               }}
               onSubmitEditing={submit}
               className="h-full min-w-0 flex-1 bg-transparent font-display text-[18px] font-bold tracking-[0.4px] text-ink-900 placeholder:text-ink-300"
@@ -173,13 +182,21 @@ export function LoginScreen() {
 
 /* =============================================================== OTP */
 
+const RESEND_SECONDS = 30;
+/** How long until a new code can be asked for: the server's wait (live), else 30 seconds. */
+function resendSeconds(data: unknown): number {
+  const n = Number((data as { resendAfterSeconds?: unknown } | undefined)?.resendAfterSeconds);
+  return Number.isInteger(n) && n > 0 && n <= 600 ? n : RESEND_SECONDS;
+}
+
 export function OtpScreen() {
   const nav = useNav();
-  const { mobile = AGENT_MOBILE } = useParams<'otp'>() ?? {};
+  const { mobile = AGENT_MOBILE, resendIn } = useParams<'otp'>() ?? {};
+  const otpLength = useAppConfig((s) => s.otpLength);
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
-  const [left, setLeft] = useState(30);
+  const [left, setLeft] = useState(resendIn ?? RESEND_SECONDS);
   const [resending, setResending] = useState(false);
 
   useEffect(() => {
@@ -189,7 +206,8 @@ export function OtpScreen() {
   }, [left]);
 
   const verify = async (value = code) => {
-    if (value.length !== 4) return setError('Enter Your Otp');
+    if (verifying) return;
+    if (value.length !== otpLength) return setError(`Enter the ${otpLength}-digit code from the SMS`);
     setVerifying(true);
     const res = await Auth.verifyOtp(mobile, value);
     if (res.code === 0 && res.data?.token) {
@@ -199,7 +217,10 @@ export function OtpScreen() {
       nav.resetTo('home');
     } else {
       setVerifying(false);
-      setError('Invalid Otp.');
+      // The server's reason: wrong code (attempts left), expired or locked code, inactive account, offline.
+      setError(res.message || 'Incorrect code. Please try again.');
+      // A wrong code is cleared so the next one can be typed straight in.
+      setCode('');
     }
   };
 
@@ -208,7 +229,7 @@ export function OtpScreen() {
     const res = await Auth.sendOtp(mobile);
     setResending(false);
     if (res.code === 0) {
-      setLeft(30);
+      setLeft(resendSeconds(res.data));
       setCode('');
       setError(null);
       showToast('OTP sent again', 'success');
@@ -231,14 +252,14 @@ export function OtpScreen() {
 
         <Div className="mt-8">
           <OtpInput
-            length={4}
+            length={otpLength}
             value={code}
             error={Boolean(error)}
             onChange={(v: string) => {
-              const next = v.slice(0, 4);
+              const next = v.slice(0, otpLength);
               setCode(next);
               setError(null);
-              if (next.length === 4) verify(next);
+              if (next.length === otpLength) verify(next);
             }}
           />
           {error && <P className="mt-2 text-caption text-critical-600">{error}</P>}
@@ -249,7 +270,7 @@ export function OtpScreen() {
             Change number
           </Btn>
           {left > 0 ? (
-            <P className="text-body-sm text-ink-400">Resend in 0:{String(left).padStart(2, '0')}</P>
+            <P className="text-body-sm text-ink-400">{`Resend in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`}</P>
           ) : (
             <Btn onPress={resending ? undefined : resend} className="tap text-body-sm font-semibold text-brand-600">
               {resending ? 'Sending…' : 'Resend'}

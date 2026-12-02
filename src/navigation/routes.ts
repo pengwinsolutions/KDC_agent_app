@@ -6,7 +6,8 @@ export type WorkTab = 'collections' | 'deliveries';
 export interface RouteParams {
   splash: undefined;
   login: undefined;
-  otp: { mobile: string };
+  /** resendIn: seconds until a new code can be asked for (the server's wait). */
+  otp: { mobile: string; resendIn?: number };
   home: { tab?: WorkTab } | undefined;
   'test-details': { bookingId: string; justCollectedKey?: string };
   sample: { bookingId: string; patientKey: string };
@@ -24,6 +25,9 @@ export interface RouteParams {
   'delivery-details': { code: string };
   notifications: undefined;
   help: undefined;
+  /** The agent's support requests, and one request's thread. */
+  tickets: undefined;
+  ticket: { code: string };
   policy: { path: 'privacy-policy' | 'terms' | 'refund-policy'; title: string };
 }
 

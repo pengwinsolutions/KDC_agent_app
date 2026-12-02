@@ -31,7 +31,7 @@ export function UpiSheet({
   onReceived: () => void;
   onClose: () => void;
 }) {
-  const [state, setState] = useState<'loading' | 'error' | 'ready' | 'expired'>('loading');
+  const [state, setState] = useState<'loading' | 'error' | 'ready' | 'expired' | 'failed'>('loading');
   const [qr, setQr] = useState<UpiData | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   // The caller passes a fresh callback each render; keep the latest without reloading the QR.
@@ -66,6 +66,10 @@ export function UpiSheet({
       } else if (r.data?.status === 'cancelled') {
         clearInterval(timer);
         setState('expired');
+      } else if (r.data?.status === 'failed') {
+        // The bank declined it: this QR is done, the customer needs a new one.
+        clearInterval(timer);
+        setState('failed');
       }
     }, 3000);
     return () => {
@@ -95,10 +99,10 @@ export function UpiSheet({
           </Div>
         </Div>
       )}
-      {state === 'expired' && (
+      {(state === 'expired' || state === 'failed') && (
         <Div className="items-center py-10">
-          <P className="text-title-sm text-ink-900">This QR has expired.</P>
-          <P className="mt-1 text-body-sm text-ink-500">No payment was received. Show a new one.</P>
+          <P className="text-title-sm text-ink-900">{state === 'failed' ? 'The payment failed.' : 'This QR has expired.'}</P>
+          <P className="mt-1 text-body-sm text-ink-500">{state === 'failed' ? 'The bank declined it. Show a new QR to try again.' : 'No payment was received. Show a new one.'}</P>
           <Div className="mt-4 w-[180px]">
             <Button variant="secondary" size="md" icon={<RefreshCw className="h-[16px] w-[16px] text-brand-700" strokeWidth={2.4} />} onClick={load}>
               New QR

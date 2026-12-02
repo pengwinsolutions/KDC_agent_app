@@ -1,7 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Animated, PanResponder, View } from 'react-native';
 import { P } from '../primitives/index';
-import { ChevronRight, Loader2 } from '../primitives/icons';
+import { ChevronRight } from '../primitives/icons';
+import { Loader } from '../ui/Loader';
 import { colors } from '../primitives/tokens';
 
 const KNOB = 48;
@@ -95,7 +96,7 @@ export function SlideButton({
         } as any}
       >
         {busy ? (
-          <Loader2 className="h-[20px] w-[20px] animate-spinSlow text-white" strokeWidth={2.6} />
+          <Loader size="sm" color="#FFFFFF" />
         ) : (
           <ChevronRight className="h-[22px] w-[22px] text-white" strokeWidth={2.8} />
         )}
