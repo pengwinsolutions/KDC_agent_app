@@ -88,6 +88,8 @@ export interface Booking {
   cash_due: number;
   cash_due_collected: 0 | 1;
   agent_otp: string;
+  /** Live: too many wrong collection codes; operations must reset it before the visit can start. */
+  code_locked?: boolean;
   lab_samples: LabSample[];
   /** Price of one extra patient on this plan (mock backend only). */
   per_patient_price?: number;

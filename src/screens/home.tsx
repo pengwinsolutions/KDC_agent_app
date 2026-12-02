@@ -93,6 +93,7 @@ export function HomeScreen() {
         await reload();
       } else if (status === 'ONMYWAY') {
         // Live: the code comes from the customer at the door, not from the server.
+        if (LIVE && b.code_locked) return showToast('Collection code locked. Call KDC+ to reset it.', 'critical');
         if (LIVE) return setCoding(b);
         const res = await Bookings.setStatus(b.id, 'ONGOING', b.agent_otp);
         if (res.code === 0) nav.navigate('test-details', { params: { bookingId: b.booking_id } });

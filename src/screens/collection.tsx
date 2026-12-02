@@ -22,7 +22,7 @@ import { Bookings } from '../api/endpoints';
 import { showToast } from '../store/toast';
 import type { Booking } from '../domain/types';
 import {
-  addressLine, ageFromDob, cashDuePending, dobFromAge, formatDate, isPatientDone, patientsOf, proceedCase, resolveTime, rupee,
+  addressLine, ageFromDob, cashDuePending, dobFromAge, duplicateBarcode, formatDate, isPatientDone, patientsOf, proceedCase, resolveTime, rupee,
   patientSlots, testCount, tubeColour, type PatientRef, type TubeSlot,
 } from '../domain/rules';
 
@@ -32,12 +32,21 @@ const useJustCollected = create<{ keys: Record<string, string[]>; add: (bookingI
   add: (bookingId, key) => set((s) => ({ keys: { ...s.keys, [bookingId]: [...(s.keys[bookingId] ?? []), key] } })),
 }));
 
-/** Cash due cleared locally right after collection, before the reload returns. */
-const useDueCleared = create<{ ids: string[]; clear: (id: string) => void }>((set) => ({
+/**
+ * Cash due cleared locally right after collection, before the reload returns. Keyed to the amount
+ * collected: a person added afterwards makes a new due (a different amount), which is asked for again.
+ */
+const useDueCleared = create<{ ids: string[]; clear: (key: string) => void }>((set) => ({
   ids: [],
-  clear: (id) => set((s) => ({ ids: [...s.ids, id] })),
+  clear: (key) => set((s) => ({ ids: [...s.ids, key] })),
 }));
-export const markDueCleared = (bookingId: string) => useDueCleared.getState().clear(bookingId);
+const dueKey = (bookingId: string, amount: number) => `${bookingId}:${Number(amount).toFixed(2)}`;
+export const markDueCleared = (bookingId: string, amount: number) => useDueCleared.getState().clear(dueKey(bookingId, amount));
+/** Sign-out: nothing from this agent's visits carries over to the next one on the same phone. */
+export function resetCollectionState() {
+  useDueCleared.setState({ ids: [] });
+  useJustCollected.setState({ keys: {} });
+}
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
@@ -49,11 +58,12 @@ export function TestDetailsScreen() {
   const { data, loading, error, reload } = useFocusFetch(() => Bookings.active(bookingId));
   const booking: Booking | undefined = (data as Booking[] | null)?.[0];
   const collectedKeys = useJustCollected((s) => s.keys[bookingId]);
-  const dueClearedLocal = useDueCleared((s) => s.ids.includes(bookingId));
+  const clearedKeys = useDueCleared((s) => s.ids);
   const { calling, call } = useCallPatient();
   const [adding, setAdding] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [completing, setCompleting] = useState(false);
+  const completingRef = useRef(false);
   const [shake, setShake] = useState(0);
 
   const just = useMemo(() => new Set([...(collectedKeys ?? []), ...(justCollectedKey ? [justCollectedKey] : [])]), [collectedKeys, justCollectedKey]);
@@ -61,6 +71,7 @@ export function TestDetailsScreen() {
   const done = patients.filter((p) => isPatientDone(p, just)).length;
   const total = patients.length;
   const allDone = total > 0 && done === total;
+  const dueClearedLocal = booking ? clearedKeys.includes(dueKey(bookingId, booking.cash_due)) : false;
   const duePending = booking ? cashDuePending(booking) && !dueClearedLocal : false;
 
   if (loading) {
@@ -105,14 +116,23 @@ export function TestDetailsScreen() {
 
   /** Only a prepaid booking gets here: completing it closes the booking and sends the samples to the lab. */
   const onConfirm = async () => {
+    if (completingRef.current) return;
+    completingRef.current = true;
     setCompleting(true);
     const res = await Bookings.setStatus(booking.id, 'COMPLETED');
+    completingRef.current = false;
     setCompleting(false);
     setConfirm(false);
     if (res.code === 0) {
       showToast('Booking completed', 'success');
       nav.resetTo('home');
-    } else if (res.code === 2) {
+      return;
+    }
+    // Refused because cash is still due (someone was added after the last collection, or on another phone):
+    // the server's booking says so; go and collect it.
+    const fresh = await reload('silent');
+    const latest = fresh.code === 0 ? (fresh.data as Booking[] | undefined)?.[0] : undefined;
+    if (res.code === 2 || (latest && cashDuePending(latest))) {
       showToast(res.message || 'Collect the added-patient payment first', 'caution');
       nav.navigate('collect-payment', { params: { bookingId: booking.booking_id, mode: 'cash_due', completeAfter: true } });
     } else showToast(res.message || 'Couldn’t complete the booking', 'critical');
@@ -166,7 +186,7 @@ export function TestDetailsScreen() {
             tone="caution"
             icon={<Banknote className="h-[18px] w-[18px] text-caution-700" strokeWidth={2.2} />}
             title={`${rupee(booking.cash_due)} to collect for the added patient`}
-            body="Not covered by the online payment. You’ll be taken to payment after all samples are collected."
+            body="Not covered by the booking’s payment. Collect it now, or you’ll be taken to payment after all samples are collected."
             action="Collect now"
             onAction={() => nav.navigate('collect-payment', { params: { bookingId: booking.booking_id, mode: 'cash_due', completeAfter: false, returnTo: 'test-details' } })}
           />
@@ -284,7 +304,9 @@ function PatientRow({ p, done, onPress }: { p: PatientRef; done: boolean; onPres
 function AddPatientSheet({ visible, booking, onClose, onAdded }: { visible: boolean; booking: Booking; onClose: () => void; onAdded: () => void }) {
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
-  const [gender, setGender] = useState<'Male' | 'Female' | ''>('');
+  const [gender, setGender] = useState<'Male' | 'Female' | 'Other' | ''>('');
+  // One add per tap: each added person is charged, so a double tap must not add them twice.
+  const adding = useRef(false);
   const [age, setAge] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -301,15 +323,20 @@ function AddPatientSheet({ visible, booking, onClose, onAdded }: { visible: bool
 
   const submit = async () => {
     const e: Record<string, string> = {};
-    if (!name.trim()) e.name = 'Enter patient name';
-    if (mobile && mobile.length !== 10) e.mobile = 'Enter a 10-digit mobile number';
+    const trimmed = name.trim();
+    if (!trimmed) e.name = 'Enter patient name';
+    else if (trimmed.length < 2 || trimmed.length > 120) e.name = 'Use 2–120 characters';
+    if (mobile && !/^[6-9]\d{9}$/.test(mobile)) e.mobile = mobile.length !== 10 ? 'Enter a 10-digit mobile number' : 'Indian mobile numbers start with 6, 7, 8 or 9';
     if (!gender) e.gender = 'Select gender';
     const n = Number(age);
     if (!age || !Number.isFinite(n) || n < 0 || n > 120) e.age = 'Enter age in years';
     setErrors(e);
-    if (Object.keys(e).length) return;
+    if (Object.keys(e).length || adding.current) return;
+    adding.current = true;
     setSaving(true);
-    const res = await Bookings.addPatients(booking.id, [{ full_name: name.trim(), gender, dob: dobFromAge(n), patient_mobile: mobile }]);
+    const res = await Bookings.addPatients(booking.id, [{ full_name: trimmed, gender, dob: dobFromAge(n), patient_mobile: mobile }]).finally(() => {
+      adding.current = false;
+    });
     setSaving(false);
     if (res.code !== 0) {
       showToast(res.message || 'Couldn’t add the patient', 'critical');
@@ -337,7 +364,7 @@ function AddPatientSheet({ visible, booking, onClose, onAdded }: { visible: bool
             tone="brand"
             icon={<AlertTriangle className="h-[17px] w-[17px] text-brand-700" strokeWidth={2.2} />}
             title={`${rupee(price)} for this patient`}
-            body={booking.payment_type === 'CASH' ? 'Added to the cash you collect for this booking.' : 'Not covered by the online payment; collect it after the samples.'}
+            body={booking.payment_type === 'CASH' && Number(booking.payment_status) !== 1 ? 'Added to the cash you collect for this booking.' : 'Not covered by the booking’s payment; collect it after the samples.'}
           />
         ) : null}
         <SheetField label="Full name" required error={errors.name}>
@@ -350,13 +377,13 @@ function AddPatientSheet({ visible, booking, onClose, onAdded }: { visible: bool
           <Div className="flex-1">
             <SheetField label="Gender" required error={errors.gender}>
               <Div className="flex-row gap-2">
-                {(['Male', 'Female'] as const).map((g) => (
+                {(['Male', 'Female', 'Other'] as const).map((g) => (
                   <Btn
                     key={g}
                     onPress={() => setGender(g)}
                     className={`tap flex-1 flex-row h-[52px] items-center justify-center rounded-ctl ${gender === g ? 'bg-brand-600' : 'bg-white ring-1 ring-inset ring-ink-200'}`}
                   >
-                    <Span className={`text-body font-semibold ${gender === g ? 'text-white' : 'text-ink-700'}`}>{g}</Span>
+                    <Span className={`text-body-sm font-semibold ${gender === g ? 'text-white' : 'text-ink-700'}`}>{g}</Span>
                   </Btn>
                 ))}
               </Div>
@@ -428,6 +455,12 @@ export function SampleScreen() {
     // Live: the lab needs every tube this person's tests need (the server refuses a partial set at completion).
     if (patient.labSamples && samples.length < slots.length) {
       showToast(`Scan all ${slots.length} tubes for ${patient.name}`, 'caution');
+      return;
+    }
+    const others = patientsOf(booking).filter((p) => p.key !== patient.key).flatMap((p) => p.samples.map((x) => x.sample_id));
+    const dup = duplicateBarcode(samples.map((x) => x.sample_id), others);
+    if (dup) {
+      showToast(`Barcode ${dup} is already used on another tube. Scan the right tube.`, 'caution');
       return;
     }
     setSubmitting(true);

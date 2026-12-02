@@ -1,12 +1,17 @@
 import React from 'react';
-import { View } from 'react-native';
+import { dialable } from '../../utils/dialable';
+import { Linking, View } from 'react-native';
 import { Btn, Div, P, Span } from '../primitives/index';
-import { CalendarDays, Clock, MapPin, Users, X } from '../primitives/icons';
+import { CalendarDays, Clock, Lock, MapPin, Phone, Users, X } from '../primitives/icons';
+import { supportPhone } from '../../store/appConfig';
+import { showToast } from '../../store/toast';
 import { Card } from '../ui/Display';
 import type { Booking } from '../../domain/types';
 import { addressLine, cashToCollect, formatDate, normaliseStatus, patientCount, resolveTime, statusMeta } from '../../domain/rules';
 import { CallIcon, CardAction, DirectionsIcon, openDirections, PaymentChip, StatusPill, TubeChip } from './index';
 import { SlideButton } from './SlideButton';
+
+const callKdc = () => Linking.openURL(`tel:${dialable(supportPhone())}`).catch(() => showToast('Couldn’t open the dialer', 'critical'));
 
 /**
  * A booking as the agent sees it on Home (with the slider and reject) or in
@@ -35,6 +40,7 @@ export function BookingCard({
   const count = patientCount(b);
   // A completed cash booking whose payment wasn't recorded stays active: the slider takes the agent to Collect Cash.
   const slideLabel = cashToCollect(b) ? 'Slide to collect cash' : meta.slide;
+  const locked = Boolean(b.code_locked) && status === 'ONMYWAY';
 
   return (
     <Card padded={false} elevation="card" className="overflow-hidden" onClick={past ? onOpen : undefined}>
@@ -62,7 +68,8 @@ export function BookingCard({
         {!past && (
           <Div className="mt-3 flex-row gap-2.5">
             <CardAction icon={<DirectionsIcon />} label="Directions" onPress={() => openDirections(b)} />
-            <CardAction icon={<CallIcon />} label="Call customer" tone="brand" busy={calling} onPress={() => onCall?.()} />
+            {/* The server shares the collection phone only while the visit is under way: no number, no Call. */}
+            {b.user.mobile ? <CardAction icon={<CallIcon />} label="Call customer" tone="brand" busy={calling} onPress={() => onCall?.()} /> : null}
           </Div>
         )}
 
@@ -72,7 +79,19 @@ export function BookingCard({
         </Div>
       </Div>
 
-      {!past && slideLabel && (
+      {!past && locked ? (
+        // Too many wrong collection codes: only operations can reset it, so the slider would only end in an error.
+        <Div className="border-t border-ink-100 px-4 pb-4 pt-3.5">
+          <Div className="flex-row items-start gap-2.5 rounded-tile bg-critical-50 p-3">
+            <Lock className="mt-[1px] h-[16px] w-[16px] shrink-0 text-critical-700" strokeWidth={2.2} />
+            <P className="min-w-0 flex-1 text-body-sm leading-[19px] text-critical-700">Collection code locked after too many wrong tries. Call KDC+ to reset it.</P>
+          </Div>
+          <Btn onPress={callKdc} className="tap mt-2.5 flex-row h-[44px] items-center justify-center gap-1.5 rounded-[14px] bg-brand-600">
+            <Phone className="h-[16px] w-[16px] text-white" strokeWidth={2.3} />
+            <Span className="text-body-sm font-semibold text-white">Call KDC+</Span>
+          </Btn>
+        </Div>
+      ) : !past && slideLabel && (
         <Div className="border-t border-ink-100 px-4 pb-4 pt-3.5">
           <SlideButton
             label={slideLabel}

@@ -7,7 +7,7 @@ export interface RouteParams {
   splash: undefined;
   login: undefined;
   /** resendIn: seconds until a new code can be asked for (the server's wait). */
-  otp: { mobile: string; resendIn?: number };
+  otp: { mobile: string; resendIn?: number; codeLength?: number };
   home: { tab?: WorkTab } | undefined;
   'test-details': { bookingId: string; justCollectedKey?: string };
   sample: { bookingId: string; patientKey: string };

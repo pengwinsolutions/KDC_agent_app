@@ -1,4 +1,6 @@
 /** Profile, History, Notifications, Need Help and policy pages (spec 7–10). */
+import { resetCollectionState } from './collection';
+import { dialable } from '../utils/dialable';
 import React, { useCallback, useRef, useState } from 'react';
 import { Linking, View } from 'react-native';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
@@ -35,13 +37,17 @@ import { supportPhone } from '../store/appConfig';
 export function ProfileScreen() {
   const nav = useNav();
   const { data: me } = useFocusFetch(() => Profile.get());
-  const { data: cash } = useFocusFetch(() => Profile.cash());
+  const { data: cash, error: cashError, reload: reloadCash } = useFocusFetch(() => Profile.cash());
   const [confirm, setConfirm] = useState<'logout' | 'delete' | 'reset' | null>(null);
   const [busy, setBusy] = useState(false);
 
   const signOut = () => {
-    // This phone leaves the account first (that needs the session), then the session ends.
-    stopPush().finally(endSession);
+    // This phone leaves the account first (that needs the session), then the session ends. Neither may
+    // throw unhandled; the next agent on this phone starts with none of this one's visit state.
+    stopPush()
+      .catch(() => undefined)
+      .finally(() => endSession().catch(() => undefined));
+    resetCollectionState();
     nav.resetTo('login');
   };
 
@@ -127,6 +133,15 @@ export function ProfileScreen() {
               {cash.lastDepositAt ? `Last deposit ${ago(String(cash.lastDepositAt))}. ` : ''}Deposit cash with KDC+ operations.
             </P>
           </Card>
+        ) : cashError ? (
+          // The figure couldn't load: say so (the agent hands this cash in), rather than hiding the card.
+          <Card elevation="tile">
+            <P className="text-caption font-semibold uppercase tracking-[.08em] text-ink-400">Cash in hand</P>
+            <P className="mt-1 text-body-sm text-ink-500">{cashError}</P>
+            <Btn onPress={() => reloadCash('refresh')} className="tap mt-2 self-start">
+              <Span className="text-body-sm font-semibold text-brand-600">Try again</Span>
+            </Btn>
+          </Card>
         ) : null}
 
         <Group>
@@ -146,7 +161,7 @@ export function ProfileScreen() {
             icon={<Phone className="h-[18px] w-[18px]" strokeWidth={2.1} />}
             title="Call Us"
             subtitle="KDC+ field operations"
-            onClick={() => Linking.openURL(`tel:${supportPhone()}`).catch(() => showToast('Couldn’t open the dialer', 'critical'))}
+            onClick={() => Linking.openURL(`tel:${dialable(supportPhone())}`).catch(() => showToast('Couldn’t open the dialer', 'critical'))}
             last
           />
         </Group>

@@ -16,7 +16,7 @@ import { useFocusFetch } from '../hooks/useFocusFetch';
 import { Bookings, LIVE } from '../api/endpoints';
 import { showToast } from '../store/toast';
 import {
-  addressLine, ageFromDob, cashDuePending, formatDate, isClosed, normaliseStatus, patientSlots, patientsOf, resolveTime, rupee, type TubeSlot,
+  addressLine, ageFromDob, cashDuePending, duplicateBarcode, formatDate, isClosed, normaliseStatus, patientSlots, patientsOf, resolveTime, rupee, type TubeSlot,
 } from '../domain/rules';
 
 export function BookingDetailsScreen() {
@@ -58,12 +58,15 @@ export function BookingDetailsScreen() {
 
   const submit = async () => {
     if (!b) return;
-    if (cashDuePending(b)) {
-      showToast(`Collect the pending payment of ${rupee(b.cash_due)} for the added patient first.`, 'caution');
-      return;
-    }
+    // The cash due for added patients is collected before completing (the server checks it there), not before
+    // uploading samples: the same order the collection screen tells the agent.
     if (slots.some((s) => !scanned[s.key])) {
       showToast('Scan every tube before submitting', 'caution');
+      return;
+    }
+    const dup = duplicateBarcode(slots.map((s) => scanned[s.key]));
+    if (dup) {
+      showToast(`Barcode ${dup} is scanned on two tubes. Scan the right tube.`, 'caution');
       return;
     }
     setSubmitting(true);
@@ -123,7 +126,7 @@ export function BookingDetailsScreen() {
           <Banner
             tone="caution"
             icon={<Banknote className="h-[18px] w-[18px] text-caution-700" strokeWidth={2.2} />}
-            title={`Collect the pending payment of ${rupee(b.cash_due)} for the added patient first.`}
+            title={`Collect ${rupee(b.cash_due)} for the added patient before completing.`}
             action="Collect"
             onAction={() => nav.navigate('collect-payment', { params: { bookingId: b.booking_id, mode: 'cash_due', completeAfter: false, returnTo: 'booking-details' } })}
           />

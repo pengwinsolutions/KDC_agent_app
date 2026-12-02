@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Div, P } from '../primitives/index';
 import { Button } from '../ui/Button';
 import { ModalSheet } from '../ui/Feedback';
@@ -13,6 +13,8 @@ export function CodeSheet({ visible, onSubmit, onClose }: { visible: boolean; on
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The 4th digit auto-submits and the button submits too: one code goes once (each wrong code uses up one of the 5 tries).
+  const inFlight = useRef(false);
 
   useEffect(() => {
     if (visible) {
@@ -22,9 +24,12 @@ export function CodeSheet({ visible, onSubmit, onClose }: { visible: boolean; on
   }, [visible]);
 
   const submit = async (value = code) => {
-    if (value.length !== 4 || busy) return;
+    if (value.length !== 4 || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
-    const problem = await onSubmit(value);
+    const problem = await onSubmit(value).finally(() => {
+      inFlight.current = false;
+    });
     setBusy(false);
     if (problem) {
       setError(problem);

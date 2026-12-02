@@ -12,7 +12,8 @@ import { StateBlock } from '../components/ui/Feedback';
 import { UpiSheet } from '../components/agent/UpiSheet';
 import { useNav, useParams } from '../navigation/navigation';
 import { useFocusFetch } from '../hooks/useFocusFetch';
-import { Bookings } from '../api/endpoints';
+import { Bookings, LIVE } from '../api/endpoints';
+// Demo builds: the in-app mock backend has no bank, so a UPI "payment" is recorded like cash.
 import { showToast } from '../store/toast';
 import { cashDuePending, formatDate, normaliseStatus, rupee, STATUS_ORDER } from '../domain/rules';
 import { markDueCleared } from './collection';
@@ -35,15 +36,27 @@ export function CollectPaymentScreen() {
   const dueMode = mode === 'cash_due';
   const amount = booking ? (dueMode ? booking.cash_due : booking.amount) : 0;
 
+  /** A confirm in flight: a second tap in the same frame (before `busy` renders) is ignored. */
+  const inFlight = useRef(false);
+
   /** Spec 5.4 — every step checked; a retry starts from the top (each call is idempotent). */
   const confirm = async (method: Method) => {
-    if (!booking) return;
+    if (!booking || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     try {
       if (dueMode || cashDuePending(booking)) {
-        const r = await Bookings.collectCashDue(booking.booking_id);
-        if (r.code !== 0) return showToast('Couldn’t record the payment. Please tap again to retry.', 'critical');
-        markDueCleared(booking.booking_id);
+        if (method === 'Cash' || !LIVE) {
+          const r = await Bookings.collectCashDue(booking.booking_id);
+          if (r.code !== 0) return showToast(r.message || 'Couldn’t record the payment. Please tap again to retry.', 'critical');
+        } else {
+          // UPI: the bank's confirmation settles the due on the server. Never record cash for it (nobody handed any over):
+          // check the server has it instead.
+          const fresh = await Bookings.details(booking.booking_id);
+          if (fresh.code !== 0 || !fresh.data) return showToast(fresh.message || 'Couldn’t check the payment. Tap again to retry.', 'critical');
+          if (cashDuePending(fresh.data)) return showToast('The bank hasn’t confirmed this UPI payment yet. Wait for it, or collect cash.', 'caution');
+        }
+        markDueCleared(booking.booking_id, booking.cash_due);
       }
       if (!completeAfter) {
         setUpi(false);
@@ -62,13 +75,21 @@ export function CollectPaymentScreen() {
         reached.current = 'COMPLETED';
       }
       if (!dueMode) {
-        const paid = await Bookings.setStatus(booking.id, 'PAID');
-        if (paid.code !== 0) return showToast(paid.message || 'Couldn’t mark the booking paid. Tap again to retry.', 'critical');
+        if (method === 'Cash' || !LIVE) {
+          const paid = await Bookings.setStatus(booking.id, 'PAID');
+          if (paid.code !== 0) return showToast(paid.message || 'Couldn’t mark the booking paid. Tap again to retry.', 'critical');
+        } else {
+          // UPI: paid when the bank's confirmation reached the server; marking it PAID here would record cash.
+          const fresh = await Bookings.details(booking.booking_id);
+          if (fresh.code !== 0 || !fresh.data) return showToast(fresh.message || 'Couldn’t check the payment. Tap again to retry.', 'critical');
+          if (Number(fresh.data.payment_status) !== 1) return showToast('The bank hasn’t confirmed this UPI payment yet. Wait for it, or collect cash.', 'caution');
+        }
         reached.current = 'PAID';
       }
       setUpi(false);
       setOutcome({ kind: 'completed', method, booking, amount });
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
@@ -128,7 +149,7 @@ export function CollectPaymentScreen() {
             <Div className="flex-row items-start gap-3">
               <UserPlus className="mt-[2px] h-[18px] w-[18px] shrink-0 text-caution-700" strokeWidth={2.2} />
               <P className="min-w-0 flex-1 text-body-sm leading-[19px] text-ink-600">
-                The rest of this booking was paid online. The patient you added isn’t covered by that payment, so collect this amount before completing.
+                The rest of this booking is already paid. The patient you added isn’t covered by that payment, so collect this amount before completing.
               </P>
             </Div>
           </Card>

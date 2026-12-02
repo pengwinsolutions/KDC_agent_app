@@ -1,4 +1,5 @@
 /** Agent-specific building blocks, drawn with the KDC+ design system. */
+import { dialable } from '../../utils/dialable';
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated as RNAnimated, Linking, Modal as RNModal, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
@@ -155,7 +156,7 @@ export function useCallPatient() {
       if (res.code === 0 && LIVE) {
         // Live: no bridged calling; the phone dials the collection contact.
         const phone = (res.data as { phone?: string } | undefined)?.phone;
-        const opened = phone ? await Linking.openURL(`tel:${phone}`).then(() => true, () => false) : false;
+        const opened = phone ? await Linking.openURL(`tel:${dialable(phone)}`).then(() => true, () => false) : false;
         Bookings.callLog(b.id, opened ? 'SUCCESS' : 'FAILED', opened ? undefined : 'Couldn’t open the dialer').catch(() => undefined);
         if (!opened) showToast('Couldn’t open the dialer', 'critical');
         return opened;
@@ -182,7 +183,7 @@ export function useCallPatient() {
  */
 export function useCallDelivery() {
   const [calling, setCalling] = useState<string | null>(null);
-  const dial = (phone: string) => Linking.openURL(`tel:${phone}`).then(() => true, () => false);
+  const dial = (phone: string) => Linking.openURL(`tel:${dialable(phone)}`).then(() => true, () => false);
   const call = async (d: Delivery) => {
     if (callInFlight) return false;
     callInFlight = true;

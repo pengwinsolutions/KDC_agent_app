@@ -203,9 +203,13 @@ export const cashDuePending = (b: Pick<Booking, 'cash_due' | 'cash_due_collected
 
 export type ProceedCase = 'cash' | 'cash_due' | 'complete';
 
-/** The Proceed decision table (spec 4.5). */
+/**
+ * The Proceed decision table (spec 4.5). A cash booking is collected in full only while unpaid: once
+ * it's paid (cash, or the patient's UPI QR) it behaves like a prepaid one, and people added at the
+ * door are a cash due of their own (the server adds them to the due, not the paid total).
+ */
 export function proceedCase(b: Booking, dueCleared = false): ProceedCase {
-  if (String(b.payment_type).toUpperCase() === 'CASH') return 'cash';
+  if (String(b.payment_type).toUpperCase() === 'CASH' && Number(b.payment_status) !== 1) return 'cash';
   if (cashDuePending(b) && !dueCleared) return 'cash_due';
   return 'complete';
 }
@@ -388,3 +392,22 @@ export const itemsText = (d: Pick<Delivery, 'items'>) => `${d.items.units} ${d.i
 export const codDue = (d: Pick<Delivery, 'payment'>) => (d.payment.method === 'cod' && d.payment.collect > 0 ? d.payment.collect : null);
 /** "Attempt 1 of 3". */
 export const attemptText = (d: Pick<Delivery, 'attempts'>) => `Attempt ${d.attempts.current ?? d.attempts.count} of ${d.attempts.max}`;
+
+/* ------------------------------------------------------ Tube barcodes */
+
+/**
+ * A barcode used twice: in `mine` (the tubes being submitted for one person) or already on
+ * someone else in the booking (`others`). Each tube's barcode is unique; the server refuses a repeat.
+ */
+export function duplicateBarcode(mine: string[], others: string[] = []): string | null {
+  const norm = (s: string) => String(s ?? '').trim().toUpperCase();
+  const seen = new Set<string>();
+  const taken = new Set(others.map(norm).filter(Boolean));
+  for (const raw of mine) {
+    const code = norm(raw);
+    if (!code) continue;
+    if (seen.has(code) || taken.has(code)) return raw.trim();
+    seen.add(code);
+  }
+  return null;
+}

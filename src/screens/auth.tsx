@@ -1,5 +1,5 @@
 /** Splash, Login and OTP (spec 4.1–4.3). */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MOBILE_FIELD_MAX, mobileInput, mobileProblem } from '../utils/mobileInput';
 import { Linking } from 'react-native';
 import { Btn, Div, P, Span, TextField } from '../components/primitives/index';
@@ -39,10 +39,13 @@ export function SplashScreen() {
     let alive = true;
     const started = Date.now();
     // Live: the access token is in memory only; the Keychain's refresh token restores it.
-    restoreSession().then((state) => {
-      const wait = Math.max(0, (state === 'signed-out' ? 2000 : 900) - (Date.now() - started));
-      setTimeout(() => alive && nav.resetTo(state === 'signed-out' ? 'login' : 'home'), wait);
-    });
+    // A Keychain error must not leave the agent on the splash: sign in again instead.
+    restoreSession()
+      .catch(() => 'signed-out' as const)
+      .then((state) => {
+        const wait = Math.max(0, (state === 'signed-out' ? 2000 : 900) - (Date.now() - started));
+        setTimeout(() => alive && nav.resetTo(state === 'signed-out' ? 'login' : 'home'), wait);
+      });
     return () => {
       alive = false;
     };
@@ -88,7 +91,7 @@ export function LoginScreen() {
     setSending(true);
     const res = await Auth.sendOtp(m);
     setSending(false);
-    if (res.code === 0) nav.navigate('otp', { params: { mobile: m, resendIn: resendSeconds(res.data) } });
+    if (res.code === 0) nav.navigate('otp', { params: { mobile: m, resendIn: resendSeconds(res.data), codeLength: codeLengthOf(res.data) } });
     // The server's reason: not registered (404), inactive or blocked (403), wait before resending (429), offline or server down.
     else setError(res.message || 'Couldn’t send the code. Please try again.');
   };
@@ -183,6 +186,12 @@ export function LoginScreen() {
 /* =============================================================== OTP */
 
 const RESEND_SECONDS = 30;
+/** The code's length the server sent with it (4–8 digits), if any. */
+function codeLengthOf(data: unknown): number | undefined {
+  const n = Number((data as { codeLength?: unknown } | undefined)?.codeLength);
+  return Number.isInteger(n) && n >= 4 && n <= 8 ? n : undefined;
+}
+
 /** How long until a new code can be asked for: the server's wait (live), else 30 seconds. */
 function resendSeconds(data: unknown): number {
   const n = Number((data as { resendAfterSeconds?: unknown } | undefined)?.resendAfterSeconds);
@@ -191,11 +200,21 @@ function resendSeconds(data: unknown): number {
 
 export function OtpScreen() {
   const nav = useNav();
-  const { mobile = AGENT_MOBILE, resendIn } = useParams<'otp'>() ?? {};
-  const otpLength = useAppConfig((s) => s.otpLength);
+  const params = useParams<'otp'>() ?? {};
+  // Demo builds fall back to the demo agent; a live build never signs in to a number nobody typed.
+  const mobile = params.mobile || (LIVE ? '' : AGENT_MOBILE);
+  const { resendIn } = params;
+  const configLength = useAppConfig((s) => s.otpLength);
+  // The length the server said for this code wins over the general config.
+  const otpLength = params.codeLength ?? configLength;
+  useEffect(() => {
+    if (!mobile) nav.resetTo('login');
+  }, [mobile, nav]);
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
+  // The last digit auto-submits and Verify submits too: one code goes once.
+  const verifyingRef = useRef(false);
   const [left, setLeft] = useState(resendIn ?? RESEND_SECONDS);
   const [resending, setResending] = useState(false);
 
@@ -206,10 +225,13 @@ export function OtpScreen() {
   }, [left]);
 
   const verify = async (value = code) => {
-    if (verifying) return;
+    if (verifying || verifyingRef.current) return;
     if (value.length !== otpLength) return setError(`Enter the ${otpLength}-digit code from the SMS`);
+    verifyingRef.current = true;
     setVerifying(true);
-    const res = await Auth.verifyOtp(mobile, value);
+    const res = await Auth.verifyOtp(mobile, value).finally(() => {
+      verifyingRef.current = false;
+    });
     if (res.code === 0 && res.data?.token) {
       useSession.getState().setToken(res.data.token);
       rearmLogout();

@@ -3,6 +3,7 @@
  * optional proof photo, the cash) and Couldn't deliver (the reason). The agent never sees the
  * delivery code: the patient reads it out from their KDC+ app and the server checks it.
  */
+import { dialable } from '../../utils/dialable';
 import React, { useEffect, useRef, useState } from 'react';
 import { Linking, Modal as RNModal, View } from 'react-native';
 import { Camera, CameraType } from 'react-native-camera-kit';
@@ -32,7 +33,7 @@ function Label({ children, hint }: { children: string; hint?: string }) {
   );
 }
 
-const callKdc = () => Linking.openURL(`tel:${supportPhone()}`).catch(() => showToast('Couldn’t open the dialer', 'critical'));
+const callKdc = () => Linking.openURL(`tel:${dialable(supportPhone())}`).catch(() => showToast('Couldn’t open the dialer', 'critical'));
 
 /* ============================================================ Deliver */
 
@@ -62,6 +63,8 @@ export function DeliverSheet({
   const [busy, setBusy] = useState(false);
   // The photo already uploaded (a retry after a wrong code reuses it instead of uploading it again).
   const uploaded = useRef<{ uri: string; id: number } | null>(null);
+  // One delivery at a time: a double tap must not send the code twice (each wrong code uses up a try).
+  const inFlight = useRef(false);
   const due = codDue(d);
 
   useEffect(() => {
@@ -78,7 +81,16 @@ export function DeliverSheet({
   const ready = code.length === 4 && !handedProblem && (due === null || cashOk);
 
   const submit = async () => {
-    if (!ready || busy) return;
+    if (!ready || inFlight.current) return;
+    inFlight.current = true;
+    try {
+      await deliver();
+    } finally {
+      inFlight.current = false;
+    }
+  };
+
+  const deliver = async () => {
     setBusy(true);
     setError(null);
     let podFileId: number | undefined;
@@ -94,13 +106,24 @@ export function DeliverSheet({
       uploaded.current = { uri: photo, id: up.data.id };
     }
     const res = await Deliveries.deliver(d.code, code, { deliveredTo: handedTo.trim() || undefined, podFileId });
-    setBusy(false);
     if (res.code === 0 && res.data) {
+      setBusy(false);
       onDelivered(res.data);
       return;
     }
+    // No answer (timeout, lost signal) or a conflict: the server may have recorded it anyway. Ask before showing an error.
+    if (res.status === 0 || res.status === 409 || res.status === undefined || (res.status ?? 0) >= 500) {
+      const now = await Deliveries.details(d.code);
+      if (now.code === 0 && now.data?.status === 'DELIVERED') {
+        setBusy(false);
+        onDelivered(now.data);
+        return;
+      }
+    }
+    setBusy(false);
     setError(res.message || 'Couldn’t record the delivery');
     setCode('');
+    // The screen reloads the delivery (tries left, or a lock).
     onWrongCode();
   };
 
@@ -275,6 +298,7 @@ export function FailSheet({ visible, delivery: d, onClose, onFailed }: { visible
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const failing = useRef(false);
 
   useEffect(() => {
     if (visible) {
@@ -287,8 +311,12 @@ export function FailSheet({ visible, delivery: d, onClose, onFailed }: { visible
   const submit = async () => {
     const problem = failureProblem(reason, note);
     if (problem) return setError(problem);
+    if (failing.current) return;
+    failing.current = true;
     setBusy(true);
-    const res = await Deliveries.failed(d.code, reason!, note.trim() || undefined);
+    const res = await Deliveries.failed(d.code, reason!, note.trim() || undefined).finally(() => {
+      failing.current = false;
+    });
     setBusy(false);
     if (res.code === 0 && res.data) onFailed(res.data);
     else setError(res.message || 'Couldn’t record the failed delivery');

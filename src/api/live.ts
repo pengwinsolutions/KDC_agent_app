@@ -45,6 +45,8 @@ export interface ApiBooking {
   perPatientPrice: number;
   cashDue: number;
   cashDueCollected: boolean;
+  /** What is still owed of the cash due (cashDue is the running total of everything added at the door). */
+  cashDueOutstanding?: number;
   codeLocked: boolean;
 }
 
@@ -87,6 +89,10 @@ const samplesOf = (p: ApiPerson): Sample[] => p.samples.map((s) => ({ sample_id:
 
 /** Paid in full, or paid and then partly refunded (a person was dropped): nothing is left to collect. */
 export const isPaid = (b: Pick<ApiBooking, 'paymentStatus'>) => b.paymentStatus === 'paid' || b.paymentStatus === 'partially_refunded';
+
+/** The cash due still to collect (older servers send no `cashDueOutstanding`: then all of it, unless collected). */
+export const dueOf = (b: Pick<ApiBooking, 'cashDue' | 'cashDueCollected' | 'cashDueOutstanding'>) =>
+  typeof b.cashDueOutstanding === 'number' ? b.cashDueOutstanding : b.cashDueCollected ? 0 : b.cashDue;
 
 export function toBooking(b: ApiBooking): Booking {
   const [first, ...rest] = b.people;
@@ -133,10 +139,12 @@ export function toBooking(b: ApiBooking): Booking {
     payment_type: b.paymentType === 'cash' ? 'CASH' : 'ONLINE',
     payment_status: isPaid(b) ? 1 : 0,
     amount: b.amount,
-    cash_due: b.cashDue,
+    // What is left to collect, not the running total: after a second add only the new person's share is owed.
+    cash_due: dueOf(b),
     cash_due_collected: b.cashDueCollected ? 1 : 0,
     // Never sent to the agent: the patient reads it out at the door.
     agent_otp: '',
+    code_locked: Boolean(b.codeLocked),
     lab_samples: labSamples,
     per_patient_price: b.perPatientPrice,
   };
@@ -217,7 +225,10 @@ export const Bookings = {
   async active(bookingId?: string): Promise<Envelope<Booking[]>> {
     if (bookingId) {
       const r = await getBooking(codeOf(bookingId));
-      return r.code === 0 && r.data ? { code: 0, data: [toBooking(r.data)] } : { code: 0, data: [] };
+      if (r.code === 0 && r.data) return { code: 0, data: [toBooking(r.data)] };
+      // Gone or no longer yours (404/403): an empty list. A network or server error stays an error, so a
+      // flaky link never makes a job in progress look closed.
+      return r.status === 404 || r.status === 403 ? { code: 0, data: [] } : (r as unknown as Envelope<Booking[]>);
     }
     return mapped(await liveRequest<ApiBooking[]>('GET', 'agent/bookings?scope=active'), (rows) => rows.map(toBooking));
   },
@@ -281,7 +292,7 @@ export const Bookings = {
     const code = codeOf(bookingId);
     const current = await getBooking(code);
     if (current.code !== 0 || !current.data) return mapped(current, toBooking);
-    if (current.data.cashDueCollected || current.data.cashDue <= 0) return { code: 0, data: toBooking(current.data) };
+    if (dueOf(current.data) <= 0) return { code: 0, data: toBooking(current.data) };
     return mapped(await liveRequest<ApiBooking>('POST', `agent/bookings/${code}/cash-due`, { method: 'cash' }), toBooking);
   },
   /** A single-use UPI QR for this booking's amount (or its cash due), from the payment provider. */
@@ -293,7 +304,7 @@ export const Bookings = {
       // The server refuses a QR once the money is in (409): e.g. the bank confirmed it after the sheet was closed. That's "paid", not an error.
       const current = await getBooking(code);
       const b = current.code === 0 ? current.data : undefined;
-      const settled = b && (forCashDue ? b.cashDueCollected || b.cashDue <= 0 : isPaid(b));
+      const settled = b && (forCashDue ? dueOf(b) <= 0 : isPaid(b));
       if (settled) return { code: 0, data: { qr_image: null, amount: forCashDue ? b.cashDue : b.amount, payee_name: 'KDC+ Healthcare', status: 'paid' } };
     }
     return mapped(r, (q) => ({ qr_image: q.imageUrl, amount: q.amount, payee_name: 'KDC+ Healthcare', status: q.status }));
