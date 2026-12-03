@@ -1,4 +1,5 @@
 /** Business rules from the agent flow spec, kept free of UI so they can be tested. */
+import { API_CONFIG } from '../api/config';
 import type { Booking, BookingStatus, Delivery, DeliveryStatus, FailureReason, LabSample, OtherPatient } from './types';
 
 /* ------------------------------------------------------------- Status */
@@ -317,10 +318,14 @@ export function normaliseQr(data: any, amount?: number, note?: string): UpiData 
   return null;
 }
 
+/** The API's origin (https://api.kdcplus.com for https://api.kdcplus.com/api/v1): where a server-relative file path lives. */
+export const apiOrigin = (baseUrl = API_CONFIG.baseUrl) => baseUrl.match(/^https?:\/\/[^/]+/i)?.[0] ?? '';
+
 function stringShape(s: string, payee: string, amount?: number): UpiData {
   if (s.startsWith('upi://')) return { kind: 'intent', value: s, payee, amount };
   if (/^(https?:|data:)/.test(s)) return { kind: 'image', value: s, payee, amount };
-  if (s.startsWith('/')) return { kind: 'image', value: `https://kdcplus.in${s}`, payee, amount };
+  // The backend sends a data: URL; a server-relative path ("/files/…") is resolved against the API, not a website.
+  if (s.startsWith('/')) return { kind: 'image', value: `${apiOrigin()}${s}`, payee, amount };
   return { kind: 'image', value: `data:image/png;base64,${s}`, payee, amount };
 }
 

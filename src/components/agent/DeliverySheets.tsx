@@ -3,7 +3,6 @@
  * optional proof photo, the cash) and Couldn't deliver (the reason). The agent never sees the
  * delivery code: the patient reads it out from their KDC+ app and the server checks it.
  */
-import { dialable } from '../../utils/dialable';
 import React, { useEffect, useRef, useState } from 'react';
 import { Linking, Modal as RNModal, View } from 'react-native';
 import { Camera, CameraType } from 'react-native-camera-kit';
@@ -17,7 +16,7 @@ import { Deliveries, LIVE } from '../../api/endpoints';
 import type { Delivery, FailureReason } from '../../domain/types';
 import { codDue, FAILURE_REASONS, failureProblem, rupee } from '../../domain/rules';
 import { DEMO_DELIVERY_CODE } from '../../mock-data/seed';
-import { supportPhone } from '../../store/appConfig';
+import { dialSupport } from '../../store/appConfig';
 import { showToast } from '../../store/toast';
 import { askCamera } from './Scanner';
 
@@ -33,7 +32,7 @@ function Label({ children, hint }: { children: string; hint?: string }) {
   );
 }
 
-const callKdc = () => Linking.openURL(`tel:${dialable(supportPhone())}`).catch(() => showToast('Couldn’t open the dialer', 'critical'));
+const callKdc = () => void dialSupport();
 
 /* ============================================================ Deliver */
 

@@ -8,6 +8,8 @@
     "ios": "react-native run-ios",
     "lint": "eslint .",
     "start": "react-native start",
+    "start:live": "react-native start --reset-cache",
+    "start:local": "KDC_API_URL=http://localhost:4000/api/v1 react-native start --reset-cache",
     "test": "jest"
   },
   "dependencies": {

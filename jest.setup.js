@@ -61,5 +61,5 @@ jest.mock('react-native-keychain', () => {
 
 // Demo by default; with AGENT_LIVE_URL the app's live layer talks to that backend (contract tests).
 jest.mock('./src/api/config', () => ({
-  API_CONFIG: process.env.AGENT_LIVE_URL ? { useMock: false, baseUrl: process.env.AGENT_LIVE_URL, timeoutMs: 20000 } : { useMock: true, baseUrl: 'https://api.kdcplus.in/api/v1', timeoutMs: 20000 },
+  API_CONFIG: process.env.AGENT_LIVE_URL ? { useMock: false, baseUrl: process.env.AGENT_LIVE_URL, timeoutMs: 20000 } : { useMock: true, baseUrl: 'https://api.kdcplus.com/api/v1', timeoutMs: 20000 },
 }));

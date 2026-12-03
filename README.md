@@ -20,7 +20,7 @@ npm run android                # or: npm run ios  (run `cd ios && pod install` f
 
 `src/api/config.ts` decides, per build:
 
-- **Live** (`useMock: false`, the default): set `baseUrl` to the backend's API root, e.g. `https://api.kdcplus.in/api/v1`. Operations register each agent in the admin panel (Field agents), and the agent signs in with an SMS code.
+- **Live** (`useMock: false`, the default): set `baseUrl` to the backend's API root, e.g. `https://api.kdcplus.com/api/v1`. Operations register each agent in the admin panel (Field agents), and the agent signs in with an SMS code.
 - **Demo** (`useMock: true`): mobile `98765 43210`, OTP `1234`. Profile → **Reset demo data** restores the sample bookings. Never use the demo with real patients.
 
 ## Screens

@@ -2,7 +2,7 @@
 jest.mock('../src/api/config', () => ({ API_CONFIG: { useMock: false, baseUrl: 'https://api.test/api/v1', timeoutMs: 5000 } }));
 
 import { codeOf, idOf, NOT_REGISTERED, servicesOf, toBooking, toDelivery, tubeOf, type ApiBooking, type ApiDelivery } from '../src/api/live';
-import { liveRequest, refreshSession, restoreSession, setSessionExpiredHandler } from '../src/api/client';
+import { API_CONFIG, isLocalApi, liveRequest, refreshSession, restoreSession, setSessionExpiredHandler, UNAVAILABLE, CANT_CONNECT } from '../src/api/client';
 import { Auth, Bookings, Deliveries, Notifications, Profile } from '../src/api/endpoints';
 import { isPatientDone, patientSlots, patientsOf } from '../src/domain/rules';
 import { useSession } from '../src/store/session';
@@ -102,11 +102,48 @@ describe('client', () => {
     expect(await liveRequest('GET', 'agent/me')).toEqual({ code: 0, message: 'Request completed successfully', data: { hello: 1 } });
     expect(await liveRequest('POST', 'x')).toMatchObject({ code: 1, message: 'Invalid booking code (3 attempts left)' });
     // A server failure is not the agent's connection; maintenance shows the server's own words.
-    expect(await liveRequest('GET', 'x')).toMatchObject({ code: 1, message: expect.stringContaining('having trouble') });
+    expect(await liveRequest('GET', 'x')).toMatchObject({ code: 1, message: UNAVAILABLE });
     expect(await liveRequest('GET', 'x')).toMatchObject({ code: 1, message: 'KDC+ is down for maintenance until 6 AM.' });
-    // Unreachable: development builds name the address they tried.
-    expect(await liveRequest('GET', 'x')).toMatchObject({ code: 1, message: expect.stringContaining('Can’t reach the KDC+ server at') });
+    // Unreachable on the live API: the agent-friendly words, no URL and no developer instructions.
+    expect(await liveRequest('GET', 'x')).toMatchObject({ code: 1, message: CANT_CONNECT, status: 0 });
     expect(calls[0].init.headers).toMatchObject({ Authorization: 'Bearer kdc_at_x' });
+  });
+
+  it('turns a non-JSON reply (the host’s HTML 503 page) into “temporarily unavailable”, never a parse error', async () => {
+    useSession.setState({ token: 'kdc_at_x' });
+    // Response.json() on an HTML page rejects with a SyntaxError, as fetch does.
+    const page = (status: number) => ({ status, json: async () => JSON.parse('<!DOCTYPE html><html><body>503 Service Unavailable</body></html>') }) as unknown as Response;
+    (globalThis as any).fetch = jest
+      .fn()
+      .mockResolvedValueOnce(page(503))
+      .mockResolvedValueOnce(page(502))
+      .mockResolvedValueOnce(page(200)) // a proxy's page with 200 is not a success either
+      .mockResolvedValueOnce({ status: 200, json: async () => '<html></html>' } as unknown as Response);
+    for (let i = 0; i < 4; i++) {
+      const r = await liveRequest('GET', 'agent/bookings/active');
+      expect(r).toMatchObject({ code: 1, message: UNAVAILABLE });
+      expect(r.message).not.toMatch(/JSON|token|localhost|http|internet/i);
+    }
+  });
+
+  it('names the address and how to start the backend only when the build points at a local backend', async () => {
+    const live = API_CONFIG.baseUrl;
+    try {
+      expect(isLocalApi('https://api.kdcplus.com/api/v1')).toBe(false);
+      for (const local of ['http://localhost:4000/api/v1', 'http://127.0.0.1:4000/api/v1', 'http://10.0.2.2:4000/api/v1']) {
+        expect(isLocalApi(local)).toBe(true);
+        API_CONFIG.baseUrl = local;
+        replies.push(() => new Error('Network request failed'));
+        expect(await liveRequest('GET', 'config/public', undefined, { auth: false })).toMatchObject({ code: 1, message: expect.stringContaining(`Can’t reach the KDC+ server at ${local}`) });
+      }
+      API_CONFIG.baseUrl = 'https://api.kdcplus.com/api/v1';
+      replies.push(() => new Error('Network request failed'));
+      const r = await liveRequest('GET', 'config/public', undefined, { auth: false });
+      expect(r.message).toBe(CANT_CONNECT);
+      expect(r.message).not.toMatch(/api:reverse|start:dev|localhost|https?:/);
+    } finally {
+      API_CONFIG.baseUrl = live;
+    }
   });
 
   it('signs in: refresh token to the Keychain, access token in memory only', async () => {
@@ -176,7 +213,7 @@ describe('sign-in messages', () => {
     replies.push(() => new Error('offline'));
     expect(await Auth.verifyOtp('9848095001', '0000')).toMatchObject({ code: 1, message: 'Incorrect code. 2 attempts left.' });
     expect(await Auth.verifyOtp('9848095001', '0000')).toMatchObject({ code: 1, message: 'This code has expired. Request a new one.' });
-    expect(await Auth.verifyOtp('9848095001', '0000')).toMatchObject({ code: 1, status: 0, message: expect.stringContaining('Can’t reach') });
+    expect(await Auth.verifyOtp('9848095001', '0000')).toMatchObject({ code: 1, status: 0, message: CANT_CONNECT });
   });
 });
 
@@ -545,6 +582,8 @@ describe('public config', () => {
   it('uses the server’s support number and code length, keeping the built-in ones if it can’t be loaded', async () => {
     const { useAppConfig, DEFAULT_OTP_LENGTH } = require('../src/store/appConfig') as typeof import('../src/store/appConfig');
     const builtIn = useAppConfig.getState().supportPhone;
+    // Live builds carry no demo number: nothing to dial until the server's is loaded.
+    expect(builtIn).toBe('');
     replies.push(() => ({ status: 503, body: { code: 0, message: 'Down' } }));
     await useAppConfig.getState().load();
     expect(useAppConfig.getState()).toMatchObject({ supportPhone: builtIn, otpLength: DEFAULT_OTP_LENGTH, loaded: false });

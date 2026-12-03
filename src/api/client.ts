@@ -22,18 +22,23 @@ export { API_CONFIG };
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 const NETWORK = 'Something went wrong. Check your connection and try again.';
+/** True when the build talks to a backend on this computer (simulator, emulator or `adb reverse`). */
+export const isLocalApi = (url = API_CONFIG.baseUrl) => /^https?:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2)(:\d+)?(\/|$)/i.test(url);
+/** Live: the server answered but can't serve (a 5xx, or a page that isn't the API's JSON, e.g. the host's HTML 503). */
+export const UNAVAILABLE = 'KDC+ is temporarily unavailable. Please try again in a few minutes.';
+/** Live: the request never got an answer (no network, DNS, timeout) on the live API. */
+export const CANT_CONNECT = 'Can’t connect. Check your internet connection and try again.';
 /**
- * Live: the request never reached the server (no network, wrong address, timeout). Development
- * builds name the address, since there the usual cause is a backend that isn't running or an
- * Android device without the port forwarded.
+ * Live: the request never reached the server (no network, wrong address, timeout). Only a build
+ * pointed at a local backend names the address and how to start it; agents on the live API never
+ * see developer instructions or URLs.
  */
-const OFFLINE = __DEV__
-  ? `Can’t reach the KDC+ server at ${API_CONFIG.baseUrl}. Start the backend (npm run start:dev in KDC_backend); on an Android device, also run npm run api:reverse.`
-  : 'Can’t reach KDC+. Check your connection and try again.';
+const offlineMessage = () =>
+  isLocalApi()
+    ? `Can’t reach the KDC+ server at ${API_CONFIG.baseUrl}. Start the backend (npm run start:dev in KDC_backend); on an Android device, also run npm run api:reverse.`
+    : CANT_CONNECT;
 /** Live: the call failed because the device itself has no connection. */
 export const NO_INTERNET = 'You’re offline. Check your Wi‑Fi or mobile data and try again.';
-/** Live: the server answered but failed (5xx), so the connection is fine. */
-const SERVER_DOWN = 'KDC+ is having trouble right now. Please try again in a few minutes.';
 
 let logoutArmed = true;
 let onSessionExpired: (() => void) | null = null;
@@ -86,6 +91,7 @@ interface BackendEnvelope<T> {
 
 const UPLOAD_TIMEOUT_MS = 60_000;
 
+/** `json` is null when the body isn't the API's JSON envelope (an HTML error page from a proxy, an empty body). */
 async function http<T>(method: Method, path: string, body: unknown, token: string | null): Promise<{ status: number; json: BackendEnvelope<T> | null }> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -102,7 +108,8 @@ async function http<T>(method: Method, path: string, body: unknown, token: strin
       body: form ? (body as FormData) : body !== undefined ? JSON.stringify(body) : undefined,
       signal: ctrl.signal,
     });
-    const json = (await r.json().catch(() => null)) as BackendEnvelope<T> | null;
+    const parsed: unknown = await r.json().catch(() => null);
+    const json = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as BackendEnvelope<T>) : null;
     return { status: r.status, json };
   } finally {
     clearTimeout(timer);
@@ -127,7 +134,8 @@ export function refreshSession(): Promise<string | null> {
         return json.data.accessToken;
       }
       if (status === 401) return null;
-      throw new Error(json?.message ?? `HTTP ${status}`);
+      // An outage (5xx, the host's HTML page): keep the session, the agent stays signed in.
+      throw new Error(json?.message ?? UNAVAILABLE);
     } finally {
       refreshing = null;
     }
@@ -191,14 +199,17 @@ export async function liveRequest<T = any>(method: Method, path: string, body?: 
         return { code: 401, message: 'Your session has expired. Please log in again.' };
       }
     }
-    if (res.status >= 200 && res.status < 300) return { code: 0, message: res.json?.message, data: res.json?.data as T };
+    // Not the API's JSON (e.g. the host's HTML 503 page while the backend is down): KDC+ is unavailable,
+    // whatever the status says. Never a parse error, and never an empty "success".
+    if (!res.json) return { code: 1, message: UNAVAILABLE, status: res.status };
+    if (res.status >= 200 && res.status < 300) return { code: 0, message: res.json.message, data: res.json.data as T };
     // 429: the server's words say how long to wait (e.g. "Please wait 20 seconds before requesting another code.").
     const message =
-      res.status === 403 ? (res.json?.message ?? 'You can’t do this.') : res.status === 429 ? (res.json?.message || 'Too many attempts. Please wait a moment and try again.') : res.status >= 500 ? ((res.status === 503 && res.json?.message) || SERVER_DOWN) : (firstFieldError(res.json?.errors) ?? res.json?.message ?? SERVER_DOWN);
-    return { code: 1, message, data: res.json?.data as T, status: res.status };
+      res.status === 403 ? (res.json.message ?? 'You can’t do this.') : res.status === 429 ? (res.json.message || 'Too many attempts. Please wait a moment and try again.') : res.status >= 500 ? ((res.status === 503 && res.json.message) || UNAVAILABLE) : (firstFieldError(res.json.errors) ?? res.json.message ?? UNAVAILABLE);
+    return { code: 1, message, data: res.json.data as T, status: res.status };
   } catch {
     // The device has no connection (NetInfo): say so plainly; otherwise the server is unreachable.
-    return { code: 1, message: isOffline() ? NO_INTERNET : OFFLINE, status: 0 };
+    return { code: 1, message: isOffline() ? NO_INTERNET : offlineMessage(), status: 0 };
   }
 }
 

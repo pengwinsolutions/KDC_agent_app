@@ -1,4 +1,5 @@
 import {
+  apiOrigin,
   ageFromDob, buildUpiIntent, canMoveTo, cashDuePending, dobFromAge, extractList, hasMorePages, normaliseQr, normaliseStatus,
   patientCount, proceedCase, relativeTime, resolveTime, rupee, tubeColour, tubeSlots,
   attemptText, codDue, deliveryMeta, dropLine, failureProblem, itemsText,
@@ -87,7 +88,10 @@ describe('UPI', () => {
   });
   it('accepts image, intent and raw-field shapes', () => {
     expect(normaliseQr('https://x/qr.png')?.kind).toBe('image');
-    expect(normaliseQr('/storage/qr.png')?.value).toBe('https://kdcplus.in/storage/qr.png');
+    // A server-relative path resolves against the API's origin, never a website.
+    expect(normaliseQr('/storage/qr.png')?.value).toBe(`${apiOrigin()}/storage/qr.png`);
+    expect(apiOrigin('https://api.kdcplus.com/api/v1')).toBe('https://api.kdcplus.com');
+    expect(apiOrigin('http://localhost:4000/api/v1')).toBe('http://localhost:4000');
     expect(normaliseQr('iVBORw0KGgo')?.value.startsWith('data:image/png;base64,')).toBe(true);
     expect(normaliseQr({ upi_string: 'upi://pay?pa=a@b' })?.kind).toBe('intent');
     expect(normaliseQr({ vpa: 'a@b' }, 100)?.value).toContain('am=100.00');

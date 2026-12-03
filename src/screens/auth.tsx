@@ -1,7 +1,6 @@
 /** Splash, Login and OTP (spec 4.1–4.3). */
 import React, { useEffect, useRef, useState } from 'react';
 import { MOBILE_FIELD_MAX, mobileInput, mobileProblem } from '../utils/mobileInput';
-import { Linking } from 'react-native';
 import { Btn, Div, P, Span, TextField } from '../components/primitives/index';
 import { FlaskConical, Info, Lock, Phone, ShieldCheck } from '../components/primitives/icons';
 import { Screen, DEVICE, solidBarInset } from '../components/ui/Screen';
@@ -15,7 +14,7 @@ import { Auth, LIVE } from '../api/endpoints';
 import { rearmLogout, restoreSession } from '../api/client';
 import { showToast } from '../store/toast';
 import { useAppConfig } from '../store/appConfig';
-import { AGENT_MOBILE, DEMO_OTP, WEBSITE } from '../mock-data/seed';
+import { AGENT_MOBILE, DEMO_OTP } from '../mock-data/seed';
 
 /** "For field agents" — the mark that separates this build from the other KDC+ apps. */
 export function AgentMark({ small = false }: { small?: boolean }) {
@@ -173,9 +172,9 @@ export function LoginScreen() {
           </Div>
           <P className="mt-3 text-center text-caption leading-[17px] text-ink-400">
             By continuing you agree to the{' '}
-            <Span className="font-semibold text-ink-700" onPress={() => Linking.openURL(`${WEBSITE}/terms`)}>Terms of service</Span>
+            <Span className="font-semibold text-ink-700" onPress={() => nav.navigate('policy', { params: { path: 'terms', title: 'Terms of service' } })}>Terms of service</Span>
             {' '}and{' '}
-            <Span className="font-semibold text-ink-700" onPress={() => Linking.openURL(`${WEBSITE}/privacy-policy`)}>Privacy policy</Span>.
+            <Span className="font-semibold text-ink-700" onPress={() => nav.navigate('policy', { params: { path: 'privacy-policy', title: 'Privacy policy' } })}>Privacy policy</Span>.
           </P>
         </Div>
       </Div>

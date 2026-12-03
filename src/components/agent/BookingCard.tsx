@@ -1,17 +1,15 @@
 import React from 'react';
-import { dialable } from '../../utils/dialable';
-import { Linking, View } from 'react-native';
+import { View } from 'react-native';
 import { Btn, Div, P, Span } from '../primitives/index';
 import { CalendarDays, Clock, Lock, MapPin, Phone, Users, X } from '../primitives/icons';
-import { supportPhone } from '../../store/appConfig';
-import { showToast } from '../../store/toast';
+import { dialSupport } from '../../store/appConfig';
 import { Card } from '../ui/Display';
 import type { Booking } from '../../domain/types';
 import { addressLine, cashToCollect, formatDate, normaliseStatus, patientCount, resolveTime, statusMeta } from '../../domain/rules';
 import { CallIcon, CardAction, DirectionsIcon, openDirections, PaymentChip, StatusPill, TubeChip } from './index';
 import { SlideButton } from './SlideButton';
 
-const callKdc = () => Linking.openURL(`tel:${dialable(supportPhone())}`).catch(() => showToast('Couldn’t open the dialer', 'critical'));
+const callKdc = () => void dialSupport();
 
 /**
  * A booking as the agent sees it on Home (with the slider and reject) or in

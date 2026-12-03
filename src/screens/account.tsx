@@ -1,8 +1,7 @@
 /** Profile, History, Notifications, Need Help and policy pages (spec 7–10). */
 import { resetCollectionState } from './collection';
-import { dialable } from '../utils/dialable';
 import React, { useCallback, useRef, useState } from 'react';
-import { Linking, View } from 'react-native';
+import { View } from 'react-native';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { Btn, Div, P, Span, TextField } from '../components/primitives/index';
 import {
@@ -30,7 +29,7 @@ import { showToast } from '../store/toast';
 import { markOpened, openFromPush, stopPush, syncUnread, useOnPush } from '../notifications/push';
 import type { AgentNotification, AgentService, TicketDetail } from '../domain/types';
 import { extractList, hasMorePages, normaliseStatus, relativeTime, rupee } from '../domain/rules';
-import { supportPhone } from '../store/appConfig';
+import { dialSupport } from '../store/appConfig';
 
 /* ============================================================ Profile */
 
@@ -161,7 +160,7 @@ export function ProfileScreen() {
             icon={<Phone className="h-[18px] w-[18px]" strokeWidth={2.1} />}
             title="Call Us"
             subtitle="KDC+ field operations"
-            onClick={() => Linking.openURL(`tel:${dialable(supportPhone())}`).catch(() => showToast('Couldn’t open the dialer', 'critical'))}
+            onClick={() => void dialSupport()}
             last
           />
         </Group>
