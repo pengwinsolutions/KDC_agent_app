@@ -3,8 +3,8 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "android": "react-native run-android",
-    "api:reverse": "adb reverse tcp:4000 tcp:4000",
+    "android": "sh scripts/adb-reverse.sh && react-native run-android",
+    "api:reverse": "sh scripts/adb-reverse.sh",
     "ios": "react-native run-ios",
     "lint": "eslint .",
     "start": "react-native start",
