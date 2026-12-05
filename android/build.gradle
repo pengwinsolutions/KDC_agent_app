@@ -23,3 +23,13 @@ buildscript {
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+// Firebase messaging's manifest points at the app's notification colour (@color/kdc_brand, set in
+// firebase.json). The library can't see app resources when it checks its own resources alone, so a
+// release build fails there. Skip only that one library check: the app build still resolves the
+// colour when it merges the manifests.
+subprojects {
+    if (project.name == "react-native-firebase_messaging") {
+        tasks.matching { it.name == "verifyReleaseResources" }.configureEach { enabled = false }
+    }
+}
