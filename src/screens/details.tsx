@@ -217,6 +217,10 @@ export function BookingDetailsScreen() {
           </Card>
         )}
 
+        <Btn onPress={() => nav.navigate('help', { params: { bookingRef: b.booking_id } })} className="tap self-center px-4 py-2">
+          <Span className="text-body-sm font-semibold text-brand-700">Get help with this booking</Span>
+        </Btn>
+
         {/* Tests accordion */}
         <Card elevation="tile" padded={false}>
           <P className="px-4 pb-1 pt-4 text-caption font-semibold uppercase tracking-[.08em] text-ink-400">Tests</P>

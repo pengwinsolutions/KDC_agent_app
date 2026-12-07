@@ -10,7 +10,7 @@
  *   the attempt is logged.
  */
 import { Platform } from 'react-native';
-import type { AgentNotification, AgentProfile, AgentService, Booking, BookingStatus, Delivery, DeliveryStatus, Envelope, FailureReason, LabSample, OtherPatient, Sample, SupportTicket, TicketDetail, AgentCash } from '../domain/types';
+import type { AgentNotification, AgentProfile, AgentService, Booking, BookingStatus, Delivery, DeliveryStatus, Envelope, FailureReason, LabSample, OtherPatient, Sample, SupportTicket, TicketDetail, AgentCash, AgentCashEntry } from '../domain/types';
 import { useSession } from '../store/session';
 import { adoptSession, liveRequest } from './client';
 
@@ -206,6 +206,13 @@ export const Profile = {
     }),
   /** The cash the agent holds for KDC+, the same figure operations see. */
   cash: (): Promise<Envelope<AgentCash>> => liveRequest<AgentCash>('GET', 'agent/cash'),
+  /** The agent's own cash ledger, newest first, 20 a page. */
+  cashEntries: async (n = 1): Promise<Envelope<{ data: AgentCashEntry[]; current_page: number; last_page: number }>> =>
+    mapped(await liveRequest<{ rows: AgentCashEntry[]; total: number; page: number; pageSize: number }>('GET', `agent/cash/entries?page=${n}&limit=20`), (p) => ({
+      data: p.rows,
+      current_page: p.page,
+      last_page: Math.max(1, Math.ceil(p.total / p.pageSize)),
+    })),
   /** Sign-out: this phone leaves the account (needs the session, so before it ends). */
   unregisterDevice: () => liveRequest('DELETE', `me/devices/${useSession.getState().ensureInstallId()}`),
   /** Agents' accounts belong to operations: the request goes to support, who close it. */
@@ -266,6 +273,11 @@ export const Bookings = {
     const target = STATUS_TO_SERVER[status];
     if (!target) return { code: 1, message: `Booking can’t move to ${status}.` };
     return mapped(await liveRequest<ApiBooking>('POST', `agent/bookings/${code}/status`, { status: target, ...(otp ? { otp } : {}) }), toBooking);
+  },
+  /** After setting off (ONMYWAY/ONGOING): the visit can't be completed; operations reassign the booking. */
+  unable: async (id: number, reason: string): Promise<Envelope> => {
+    const r = await liveRequest('POST', `agent/bookings/${codeOf(id)}/unable`, { reason: reason.trim().slice(0, 300) });
+    return r.code === 0 ? { code: 0, message: r.message } : r;
   },
   addPatients: async (id: number, patients: { full_name: string; gender: string; dob: string; patient_mobile: string }[]): Promise<Envelope<Booking>> =>
     mapped(
@@ -507,7 +519,9 @@ export function ticketCategory(subject: string): string {
 }
 
 export const Help = {
-  request: (subject: string, reason: string) => liveRequest('POST', 'me/support-tickets', { subject, category: ticketCategory(subject), description: reason }),
+  /** `bookingRef`: the booking the request is about (raised from it), so support sees which one. */
+  request: (subject: string, reason: string, bookingRef?: string) =>
+    liveRequest('POST', 'me/support-tickets', { subject, category: ticketCategory(subject), description: reason, ...(bookingRef ? { bookingRef } : {}) }),
   /** The agent's requests, latest activity first, 20 a page. */
   tickets: async (n = 1): Promise<Envelope<{ data: SupportTicket[]; current_page: number; last_page: number }>> =>
     mapped(await liveRequest<{ rows: SupportTicket[]; total: number; page: number; pageSize: number }>('GET', `me/support-tickets?page=${n}&limit=20`), (p) => ({

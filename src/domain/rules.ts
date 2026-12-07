@@ -390,6 +390,22 @@ export function failureProblem(reason: FailureReason | null, note: string): stri
   return null;
 }
 
+/** Why an agent who set off couldn't collect (sent to operations, who reassign the booking). */
+export const UNABLE_REASONS = ['Patient not at home', 'Patient refused', 'Address not found', 'Patient unreachable', 'Other'] as const;
+
+/**
+ * The reason sent for "Unable to collect": the preset, plus the note when given ("Other" needs one).
+ * The server takes 5–300 characters. Returns the reason, or the problem to show.
+ */
+export function unableReason(preset: string | null, note: string): { reason: string } | { problem: string } {
+  if (!preset) return { problem: 'Choose why you couldn’t collect.' };
+  const n = note.trim();
+  if (preset === 'Other' && n.length < 5) return { problem: 'Describe what happened in at least 5 characters.' };
+  const reason = preset === 'Other' ? n : n ? `${preset}: ${n}` : preset;
+  if (reason.length > 300) return { problem: 'Keep it under 300 characters.' };
+  return { reason };
+}
+
 export const pickupLine = (d: Pick<Delivery, 'pickup'>) => (d.pickup ? [d.pickup.line, d.pickup.locality, d.pickup.city, d.pickup.pincode].filter(Boolean).join(', ') : '');
 export const dropLine = (d: Pick<Delivery, 'drop'>) => [d.drop.line, d.drop.area, d.drop.city, d.drop.pincode].filter(Boolean).join(', ');
 export const itemsText = (d: Pick<Delivery, 'items'>) => `${d.items.units} ${d.items.units === 1 ? 'item' : 'items'}`;

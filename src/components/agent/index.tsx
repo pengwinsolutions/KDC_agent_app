@@ -140,8 +140,9 @@ async function openMaps({ lat, lng, address: addr }: { lat?: string | number | n
 let callInFlight = false;
 
 /**
- * Call the patient with audit logging: INITIATED, then SUCCESS or FAILED. Demo: the
- * spec's server-bridged call. Live: the phone dials the booking's contact number.
+ * Call the patient with audit logging. Demo: the spec's server-bridged call (INITIATED, then
+ * SUCCESS or FAILED). Live: the phone dials the booking's contact number; the app only knows
+ * the dialer opened, not that the call connected, so that is logged as INITIATED (or FAILED).
  * Logging never blocks the agent; only one call at a time.
  */
 export function useCallPatient() {
@@ -150,14 +151,14 @@ export function useCallPatient() {
     if (callInFlight) return false;
     callInFlight = true;
     setCalling(b.id);
-    Bookings.callLog(b.id, 'INITIATED').catch(() => undefined);
+    if (!LIVE) Bookings.callLog(b.id, 'INITIATED').catch(() => undefined);
     try {
       const res = await Bookings.callPatient(b.id);
       if (res.code === 0 && LIVE) {
         // Live: no bridged calling; the phone dials the collection contact.
         const phone = (res.data as { phone?: string } | undefined)?.phone;
         const opened = phone ? await Linking.openURL(`tel:${dialable(phone)}`).then(() => true, () => false) : false;
-        Bookings.callLog(b.id, opened ? 'SUCCESS' : 'FAILED', opened ? undefined : 'Couldn’t open the dialer').catch(() => undefined);
+        Bookings.callLog(b.id, opened ? 'INITIATED' : 'FAILED', opened ? 'Dialer opened' : 'Couldn’t open the dialer').catch(() => undefined);
         if (!opened) showToast('Couldn’t open the dialer', 'critical');
         return opened;
       }
@@ -188,12 +189,12 @@ export function useCallDelivery() {
     if (callInFlight) return false;
     callInFlight = true;
     setCalling(d.code);
-    Deliveries.callLog(d.code, 'INITIATED').catch(() => undefined);
     try {
       const res = await Deliveries.callPatient(d.code);
       const phone = res.code === 0 ? res.data?.phone : undefined;
       const opened = phone ? await dial(phone) : false;
-      Deliveries.callLog(d.code, opened ? 'SUCCESS' : 'FAILED', opened ? undefined : (res.message ?? 'Couldn’t open the dialer')).catch(() => undefined);
+      // The dialer opening is not a connected call: logged as initiated.
+      Deliveries.callLog(d.code, opened ? 'INITIATED' : 'FAILED', opened ? 'Dialer opened' : (res.message ?? 'Couldn’t open the dialer')).catch(() => undefined);
       if (!opened) showToast(res.code === 0 ? 'Couldn’t open the dialer' : res.message || 'Couldn’t place the call', 'critical');
       return opened;
     } finally {

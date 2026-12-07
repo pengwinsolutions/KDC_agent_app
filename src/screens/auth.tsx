@@ -13,6 +13,7 @@ import { useSession } from '../store/session';
 import { Auth, LIVE } from '../api/endpoints';
 import { rearmLogout, restoreSession } from '../api/client';
 import { showToast } from '../store/toast';
+import { openLegal } from '../domain/legal';
 import { useAppConfig } from '../store/appConfig';
 import { AGENT_MOBILE, DEMO_OTP } from '../mock-data/seed';
 
@@ -172,9 +173,9 @@ export function LoginScreen() {
           </Div>
           <P className="mt-3 text-center text-caption leading-[17px] text-ink-400">
             By continuing you agree to the{' '}
-            <Span className="font-semibold text-ink-700" onPress={() => nav.navigate('policy', { params: { path: 'terms', title: 'Terms of service' } })}>Terms of service</Span>
+            <Span className="font-semibold text-ink-700 underline" accessibilityRole="link" onPress={() => openLegal('terms')}>Terms & Conditions</Span>
             {' '}and{' '}
-            <Span className="font-semibold text-ink-700" onPress={() => nav.navigate('policy', { params: { path: 'privacy-policy', title: 'Privacy policy' } })}>Privacy policy</Span>.
+            <Span className="font-semibold text-ink-700 underline" accessibilityRole="link" onPress={() => openLegal('privacy')}>Privacy Policy</Span>.
           </P>
         </Div>
       </Div>

@@ -24,7 +24,8 @@ export interface RouteParams {
   'booking-details': { bookingId: string };
   'delivery-details': { code: string };
   notifications: undefined;
-  help: undefined;
+  /** bookingRef: raised from a booking, so the request says which one. */
+  help: { bookingRef?: string } | undefined;
   /** The agent's support requests, and one request's thread. */
   tickets: undefined;
   ticket: { code: string };

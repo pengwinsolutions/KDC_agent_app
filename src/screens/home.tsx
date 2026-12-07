@@ -20,6 +20,7 @@ import { useFocusFetch } from '../hooks/useFocusFetch';
 import { useWorkTab } from '../hooks/useWorkTab';
 import { Bookings, Deliveries, LIVE, Profile } from '../api/endpoints';
 import { CodeSheet } from '../components/agent/CodeSheet';
+import { UnableSheet } from '../components/agent/UnableSheet';
 import { badgeText, useSession } from '../store/session';
 import { showToast } from '../store/toast';
 import { syncUnread, useOnPush } from '../notifications/push';
@@ -43,6 +44,7 @@ export function HomeScreen() {
   const [rejectReason, setRejectReason] = useState<string | null>(null);
   const [busyReject, setBusyReject] = useState(false);
   const [coding, setCoding] = useState<Booking | null>(null);
+  const [unableOf, setUnableOf] = useState<Booking | null>(null);
   const { data: me } = useFocusFetch(() => Profile.get());
   const firstName = (LIVE ? (me?.name ?? '') : profile.name).split(' ')[0];
   const deliveriesQ = useFocusFetch(() => Deliveries.active());
@@ -294,6 +296,7 @@ export function HomeScreen() {
                           onCall={() => call(b)}
                           onSlide={() => slide(b)}
                           onReject={() => setRejecting(b)}
+                          onUnable={() => setUnableOf(b)}
                         />
                       )}
                     />
@@ -329,6 +332,14 @@ export function HomeScreen() {
           })}
         </Div>
       </ConfirmDialog>
+      <UnableSheet
+        booking={unableOf}
+        onClose={() => setUnableOf(null)}
+        onDone={() => {
+          setUnableOf(null);
+          reload();
+        }}
+      />
       <CodeSheet visible={Boolean(coding)} onSubmit={startCollection} onClose={() => setCoding(null)} />
     </Screen>
   );

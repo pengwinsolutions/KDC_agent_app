@@ -43,7 +43,9 @@ export function UpiSheet({
     const res = await Bookings.paymentQr(bookingId, forCashDue);
     // Live: an already-confirmed payment needs no QR.
     if (LIVE && res.code === 0 && (res.data as { status?: string } | undefined)?.status === 'paid') return received.current();
-    const data = res.code === 0 ? normaliseQr(res.data, amount, note) : null;
+    // The QR collects what the server put on it (e.g. after people were added): show that, not the screen's figure.
+    const serverAmount = (res.data as { amount?: unknown } | undefined)?.amount;
+    const data = res.code === 0 ? normaliseQr(res.data, typeof serverAmount === 'number' ? serverAmount : amount, note) : null;
     setMessage(res.code === 0 ? null : (res.message ?? null));
     setQr(data);
     setState(data ? 'ready' : 'error');
@@ -113,7 +115,7 @@ export function UpiSheet({
       {state === 'ready' && qr && (
         <Div className="items-center pb-2">
           <P className="text-caption font-semibold uppercase tracking-[.08em] text-ink-400">Amount</P>
-          <P className="mt-1 font-display text-[34px] font-extrabold tabular-nums text-ink-900">{rupee(amount)}</P>
+          <P className="mt-1 font-display text-[34px] font-extrabold tabular-nums text-ink-900">{rupee(qr.amount ?? amount)}</P>
           <View style={{ marginTop: 14, padding: 14, borderRadius: 18, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#D8E1EA' }}>
             {qr.kind === 'image' ? (
               <Image source={{ uri: qr.value }} style={{ width: 220, height: 220 }} resizeMode="contain" />

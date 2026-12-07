@@ -22,6 +22,7 @@ export function BookingCard({
   onCall,
   onSlide,
   onReject,
+  onUnable,
   onOpen,
 }: {
   booking: Booking;
@@ -30,6 +31,8 @@ export function BookingCard({
   onCall?: () => void;
   onSlide?: () => Promise<unknown> | void;
   onReject?: () => void;
+  /** After setting off (ONMYWAY/ONGOING): the visit can't be completed. */
+  onUnable?: () => void;
   onOpen?: () => void;
 }) {
   const status = normaliseStatus(b.booking_status);
@@ -39,6 +42,13 @@ export function BookingCard({
   // A completed cash booking whose payment wasn't recorded stays active: the slider takes the agent to Collect Cash.
   const slideLabel = cashToCollect(b) ? 'Slide to collect cash' : meta.slide;
   const locked = Boolean(b.code_locked) && status === 'ONMYWAY';
+  const unable =
+    !past && onUnable && (status === 'ONMYWAY' || status === 'ONGOING') ? (
+      <Btn onPress={onUnable} className="tap mt-2.5 flex-row h-[40px] items-center justify-center gap-1.5 self-center px-4">
+        <X className="h-[15px] w-[15px] text-critical-600" strokeWidth={2.6} />
+        <Span className="text-body-sm font-semibold text-critical-600">Unable to collect</Span>
+      </Btn>
+    ) : null;
 
   return (
     <Card padded={false} elevation="card" className="overflow-hidden" onClick={past ? onOpen : undefined}>
@@ -88,6 +98,7 @@ export function BookingCard({
             <Phone className="h-[16px] w-[16px] text-white" strokeWidth={2.3} />
             <Span className="text-body-sm font-semibold text-white">Call KDC+</Span>
           </Btn>
+          {unable}
         </Div>
       ) : !past && slideLabel && (
         <Div className="border-t border-ink-100 px-4 pb-4 pt-3.5">
@@ -102,6 +113,7 @@ export function BookingCard({
               <Span className="text-body-sm font-semibold text-critical-600">Reject Booking</Span>
             </Btn>
           )}
+          {unable}
         </Div>
       )}
     </Card>

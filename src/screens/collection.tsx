@@ -16,6 +16,7 @@ import { Card } from '../components/ui/Display';
 import { Banner, ModalSheet, StateBlock } from '../components/ui/Feedback';
 import { ConfirmDialog, openDirections, Shake, StatusPill, TubeDot, useCallPatient } from '../components/agent';
 import { ScannerModal } from '../components/agent/Scanner';
+import { UnableSheet } from '../components/agent/UnableSheet';
 import { useNav, useParams } from '../navigation/navigation';
 import { useFocusFetch } from '../hooks/useFocusFetch';
 import { Bookings } from '../api/endpoints';
@@ -65,6 +66,7 @@ export function TestDetailsScreen() {
   const [completing, setCompleting] = useState(false);
   const completingRef = useRef(false);
   const [shake, setShake] = useState(0);
+  const [unable, setUnable] = useState(false);
 
   const just = useMemo(() => new Set([...(collectedKeys ?? []), ...(justCollectedKey ? [justCollectedKey] : [])]), [collectedKeys, justCollectedKey]);
   const patients = booking ? patientsOf(booking) : [];
@@ -132,7 +134,7 @@ export function TestDetailsScreen() {
     // the server's booking says so; go and collect it.
     const fresh = await reload('silent');
     const latest = fresh.code === 0 ? (fresh.data as Booking[] | undefined)?.[0] : undefined;
-    if (res.code === 2 || (latest && cashDuePending(latest))) {
+    if (latest && cashDuePending(latest)) {
       showToast(res.message || 'Collect the added-patient payment first', 'caution');
       nav.navigate('collect-payment', { params: { bookingId: booking.booking_id, mode: 'cash_due', completeAfter: true } });
     } else showToast(res.message || 'Couldn’t complete the booking', 'critical');
@@ -227,6 +229,11 @@ export function TestDetailsScreen() {
             <ChevronRight className="h-[18px] w-[18px] text-brand-400" strokeWidth={2.2} />
           </Btn>
         </Card>
+
+        <Btn onPress={() => setUnable(true)} className="tap flex-row h-[40px] items-center justify-center gap-1.5 self-center px-4">
+          <X className="h-[15px] w-[15px] text-critical-600" strokeWidth={2.6} />
+          <Span className="text-body-sm font-semibold text-critical-600">Unable to collect</Span>
+        </Btn>
       </Div>
 
       <StickyBar>
@@ -241,6 +248,7 @@ export function TestDetailsScreen() {
         </Div>
       </StickyBar>
 
+      <UnableSheet booking={unable ? booking : null} onClose={() => setUnable(false)} onDone={() => nav.resetTo('home')} />
       <AddPatientSheet visible={adding} booking={booking} onClose={() => setAdding(false)} onAdded={() => reload()} />
       <ConfirmDialog
         visible={confirm}

@@ -192,6 +192,22 @@ export interface Envelope<T = any> {
 }
 
 /** Cash the agent holds for KDC+ (GET agent/cash), rupees: what operations expect deposited. */
+/** One movement in the agent's cash ledger (GET agent/cash/entries), newest first. */
+export interface AgentCashEntry {
+  id: string;
+  /** collected: taken at a doorstep; deposited: handed to KDC+; adjustment: a correction by operations. */
+  type: 'collected' | 'deposited' | 'adjustment';
+  amount: number;
+  /** Signed effect on the cash in hand. */
+  delta: number;
+  balance: number;
+  at: string;
+  bookingCode: string | null;
+  orderCode: string | null;
+  reference: string | null;
+  note: string | null;
+}
+
 export interface AgentCash {
   cashInHand: number;
   /** Lab bookings paid in cash at the doorstep. */

@@ -149,6 +149,13 @@ export async function handle(method: 'GET' | 'POST', path: string, body: any, to
     const to = normaliseStatus(body?.status) as any;
     const from = normaliseStatus(b.booking_status);
     if (from === to) return ok(b, 'Status unchanged');
+    // The app records a cash booking's payment during the visit, before completing it (the server's order).
+    if (to === 'PAID' && from === 'ONGOING') {
+      if (b.payment_type !== 'CASH') return fail('Only cash bookings are marked paid.');
+      b.payment_status = 1;
+      save();
+      return ok(b, 'Payment recorded');
+    }
     if (!canMoveTo(from, to)) return fail(`Booking can’t move from ${from} to ${to}.`);
     if (to === 'ONGOING' && String(body?.otp ?? '') !== b.agent_otp) return fail('Invalid booking OTP.');
     if (to === 'COMPLETED' && cashDuePending(b)) {
@@ -167,6 +174,20 @@ export async function handle(method: 'GET' | 'POST', path: string, body: any, to
     }
     save();
     return ok(b, 'Status updated');
+  }
+
+  // After setting off: the visit can't be completed. The booking goes back to operations (out of the agent's lists).
+  if (p === 'secure/booking/unable') {
+    const hit = find(body?.booking_id);
+    if (!hit || hit.list !== 'active') return fail('Booking not found');
+    const { b } = hit;
+    const reason = String(body?.reason ?? '').trim();
+    if (reason.length < 5 || reason.length > 300) return fail('Give a reason of 5–300 characters.');
+    if (!['ONMYWAY', 'ONGOING'].includes(normaliseStatus(b.booking_status))) return fail('Only a visit you have set off for can be marked as unable to collect.');
+    db.active = db.active.filter((x) => x.id !== b.id);
+    push('BOOKING_REJECTED', 'Booking returned', `${b.booking_id} went back to operations: ${reason}`, b.booking_id);
+    save();
+    return ok({ code: b.booking_id, status: 'UNABLE' }, 'Returned to operations');
   }
 
   if (p === 'secure/booking/cancel') return ok(undefined, 'Cancelled');
@@ -268,6 +289,19 @@ export async function handle(method: 'GET' | 'POST', path: string, body: any, to
     const labCollected = db.past.filter((b) => String(b.payment_type).toUpperCase() === 'CASH' && Number(b.payment_status) === 1).reduce((s, b) => s + Number(b.amount || 0), 0);
     const codCollected = db.deliveries.reduce((s, d) => s + (d.payment.collected ?? 0), 0);
     return ok({ cashInHand: labCollected + codCollected, labCollected, codCollected, deposited: 0, adjusted: 0, lastDepositAt: null });
+  }
+  const entriesMatch = /^secure\/cash\/entries(?:\?page=(\d+))?$/.exec(p);
+  if (entriesMatch) {
+    // Demo: the same cash as secure/cash, one entry per paid cash booking and cash-on-delivery order, newest first.
+    const rows = [
+      ...db.past
+        .filter((b) => String(b.payment_type).toUpperCase() === 'CASH' && Number(b.payment_status) === 1)
+        .map((b) => ({ id: `bk-${b.id}`, type: 'collected' as const, amount: Number(b.amount || 0), at: String(b.booking_date ?? stampOffset(0)), bookingCode: b.booking_id, orderCode: null })),
+      ...db.deliveries
+        .filter((d) => d.payment.collected)
+        .map((d) => ({ id: `dl-${d.code}`, type: 'collected' as const, amount: Number(d.payment.collected), at: stampOffset(0), bookingCode: null, orderCode: d.code })),
+    ].map((e) => ({ ...e, delta: e.amount, balance: 0, reference: null, note: null }));
+    return ok(page(rows, Number(entriesMatch[1] ?? 1), 20));
   }
   if (p === 'secure/help/request') {
     const code = `KDC-ST-${String(db.nextId++).padStart(6, '0')}`;

@@ -72,6 +72,33 @@ it('cash booking ends PAID', async () => {
   expect(after.payment_status).toBe(1);
 });
 
+it('cash booking: the payment is recorded before the booking closes', async () => {
+  await login();
+  const b = (await Bookings.active('KDC-HC-10418')).data![0]; // ONMYWAY, cash
+  expect((await Bookings.setStatus(b.id, 'ONGOING', b.agent_otp)).code).toBe(0);
+  expect((await Bookings.setStatus(b.id, 'PAID')).code).toBe(0);
+  expect((await Bookings.details(b.booking_id)).data).toMatchObject({ booking_status: 'ONGOING', payment_status: 1 });
+  expect((await Bookings.setStatus(b.id, 'COMPLETED')).code).toBe(0);
+  expect((await Bookings.details(b.booking_id)).data).toMatchObject({ booking_status: 'COMPLETED', payment_status: 1 });
+});
+
+it('unable to collect: only after setting off; the booking leaves the agent’s list', async () => {
+  await login();
+  const b = (await Bookings.active('KDC-HC-10418')).data![0]; // ONMYWAY
+  expect((await Bookings.unable(b.id, 'abc')).code).not.toBe(0); // too short
+  expect((await Bookings.unable(b.id, 'Patient not at home')).code).toBe(0);
+  expect((await Bookings.active()).data!.some((x) => x.id === b.id)).toBe(false);
+  const accepted = (await Bookings.active()).data!.find((x) => x.booking_status === 'ACCEPTED');
+  if (accepted) expect((await Bookings.unable(accepted.id, 'Patient not at home')).code).not.toBe(0);
+});
+
+it('cash entries list the cash collected', async () => {
+  await login();
+  const r = await Profile.cashEntries(1);
+  expect(r.code).toBe(0);
+  expect(Array.isArray(r.data!.data)).toBe(true);
+});
+
 it('reject only from accepted', async () => {
   await login();
   const b = (await Bookings.active('KDC-HC-10424')).data![0];

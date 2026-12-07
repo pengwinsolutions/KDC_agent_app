@@ -1,6 +1,6 @@
 /**
  * What the server tells the agent app before sign-in (GET /config/public?app=agent):
- * the KDC+ support number and the sign-in code's length. Loaded once on launch in live
+ * the KDC+ support number, the sign-in code's length and whether cash collection is on. Loaded once on launch in live
  * builds. Live builds have no built-in support number: until the server's is loaded there
  * is none to dial (dialSupport() retries the load). The demo keeps its sample number.
  */
@@ -17,11 +17,14 @@ export const DEFAULT_OTP_LENGTH = 4;
 interface PublicConfig {
   app?: { supportPhone?: string | null };
   auth?: { otpLength?: number | null };
+  features?: Record<string, boolean>;
 }
 
 interface AppConfigState {
   supportPhone: string;
   otpLength: number;
+  /** The server's payments.cash switch: off, the agent collects by UPI only (the server refuses cash). */
+  cashEnabled: boolean;
   loaded: boolean;
   load: () => Promise<void>;
 }
@@ -31,6 +34,7 @@ let loading: Promise<void> | null = null;
 export const useAppConfig = create<AppConfigState>((set) => ({
   supportPhone: API_CONFIG.useMock ? SUPPORT_PHONE : '',
   otpLength: DEFAULT_OTP_LENGTH,
+  cashEnabled: true,
   loaded: false,
   load: () => {
     if (API_CONFIG.useMock) return Promise.resolve();
@@ -45,6 +49,7 @@ export const useAppConfig = create<AppConfigState>((set) => ({
       set({
         ...(phone ? { supportPhone: phone } : {}),
         ...(Number.isInteger(length) && length! >= 4 && length! <= 8 ? { otpLength: length! } : {}),
+        cashEnabled: r.data.features?.['payments.cash'] !== false,
         loaded: true,
       });
     })();

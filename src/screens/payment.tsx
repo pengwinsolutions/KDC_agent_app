@@ -19,6 +19,7 @@ import { cashDuePending, formatDate, normaliseStatus, rupee, STATUS_ORDER } from
 import { markDueCleared } from './collection';
 import type { Booking, BookingStatus } from '../domain/types';
 import { useHardwareBack } from '../hooks/useHardwareBack';
+import { useAppConfig } from '../store/appConfig';
 
 type Method = 'Cash' | 'UPI / QR';
 type Outcome = { kind: 'completed' | 'collected'; method: Method; booking: Booking; amount: number };
@@ -32,6 +33,9 @@ export function CollectPaymentScreen() {
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   /** The furthest step a confirm got to: a retry skips what is done (no collection code is asked for again). */
   const reached = useRef<BookingStatus | null>(null);
+  /** The booking's payment is recorded (or the bank confirmed it): a retry doesn't record it again. */
+  const paidDone = useRef(false);
+  const cashEnabled = useAppConfig((s) => s.cashEnabled);
 
   const dueMode = mode === 'cash_due';
   const amount = booking ? (dueMode ? booking.cash_due : booking.amount) : 0;
@@ -69,12 +73,8 @@ export function CollectPaymentScreen() {
         const r = await Bookings.setStatus(booking.id, 'ONGOING', booking.agent_otp);
         if (r.code !== 0) return showToast(r.message || 'Couldn’t update the booking. Tap again to retry.', 'critical');
       }
-      if (!past('COMPLETED')) {
-        const done = await Bookings.setStatus(booking.id, 'COMPLETED');
-        if (done.code !== 0) return showToast(done.message || 'Couldn’t complete the booking. Tap again to retry.', 'critical');
-        reached.current = 'COMPLETED';
-      }
-      if (!dueMode) {
+      // The payment is recorded before the booking is closed: a refused payment (e.g. cash switched off) leaves it open.
+      if (!dueMode && !paidDone.current) {
         if (method === 'Cash' || !LIVE) {
           const paid = await Bookings.setStatus(booking.id, 'PAID');
           if (paid.code !== 0) return showToast(paid.message || 'Couldn’t mark the booking paid. Tap again to retry.', 'critical');
@@ -84,7 +84,12 @@ export function CollectPaymentScreen() {
           if (fresh.code !== 0 || !fresh.data) return showToast(fresh.message || 'Couldn’t check the payment. Tap again to retry.', 'critical');
           if (Number(fresh.data.payment_status) !== 1) return showToast('The bank hasn’t confirmed this UPI payment yet. Wait for it, or collect cash.', 'caution');
         }
-        reached.current = 'PAID';
+        paidDone.current = true;
+      }
+      if (!past('COMPLETED')) {
+        const done = await Bookings.setStatus(booking.id, 'COMPLETED');
+        if (done.code !== 0) return showToast(done.message || 'Couldn’t complete the booking. Tap again to retry.', 'critical');
+        reached.current = 'COMPLETED';
       }
       setUpi(false);
       setOutcome({ kind: 'completed', method, booking, amount });
@@ -182,9 +187,13 @@ export function CollectPaymentScreen() {
           <Button variant="secondary" icon={<QrCode className="h-[18px] w-[18px] text-brand-700" strokeWidth={2.2} />} disabled={busy} onClick={() => setUpi(true)}>
             Show QR / UPI
           </Button>
-          <Button variant="success" loading={busy && !upi} icon={<Banknote className="h-[18px] w-[18px] text-white" strokeWidth={2.2} />} onClick={() => confirm('Cash')}>
-            {completeAfter ? 'Mark Collected & Complete' : 'Mark as Collected'}
-          </Button>
+          {cashEnabled ? (
+            <Button variant="success" loading={busy && !upi} icon={<Banknote className="h-[18px] w-[18px] text-white" strokeWidth={2.2} />} onClick={() => confirm('Cash')}>
+              {completeAfter ? 'Mark Collected & Complete' : 'Mark as Collected'}
+            </Button>
+          ) : (
+            <P className="text-center text-body-sm text-ink-500">Cash collection is off right now. Collect by UPI.</P>
+          )}
         </Div>
       </StickyBar>
 

@@ -2,8 +2,8 @@
 jest.mock('../src/api/config', () => ({ API_CONFIG: { useMock: false, baseUrl: 'https://api.test/api/v1', timeoutMs: 5000 } }));
 
 import { dueOf, idOf, toBooking, type ApiBooking } from '../src/api/live';
-import { Bookings } from '../src/api/endpoints';
-import { duplicateBarcode, proceedCase } from '../src/domain/rules';
+import { Bookings, Help, Profile } from '../src/api/endpoints';
+import { duplicateBarcode, proceedCase, unableReason } from '../src/domain/rules';
 import { dialable } from '../src/utils/dialable';
 import { useSession } from '../src/store/session';
 
@@ -114,5 +114,35 @@ describe('dialable', () => {
     expect(dialable('98765 43210;,#*')).toBe('9876543210'); // pause, wait and USSD characters never reach the dialer
     expect(dialable('12+34')).toBe('1234');
     expect(dialable('')).toBe('');
+  });
+});
+
+describe('unable to collect, after setting off', () => {
+  it('sends the reason to the booking’s unable endpoint', async () => {
+    replies.push(() => ok({ code: 'KDC-DX-CGJ59B5F', status: 'UNABLE' }));
+    expect(await Bookings.unable(idOf('KDC-DX-CGJ59B5F'), ' Patient not at home ')).toMatchObject({ code: 0 });
+    expect(calls[0].url).toMatch(/\/agent\/bookings\/KDC-DX-CGJ59B5F\/unable$/);
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ reason: 'Patient not at home' });
+  });
+  it('builds the reason from a preset and note; Other needs 5+ characters', () => {
+    expect(unableReason(null, '')).toHaveProperty('problem');
+    expect(unableReason('Patient refused', '')).toEqual({ reason: 'Patient refused' });
+    expect(unableReason('Address not found', ' gate locked ')).toEqual({ reason: 'Address not found: gate locked' });
+    expect(unableReason('Other', 'abc')).toHaveProperty('problem');
+    expect(unableReason('Other', 'Dog at the gate')).toEqual({ reason: 'Dog at the gate' });
+  });
+});
+
+describe('cash ledger and support reference', () => {
+  it('pages the agent’s own cash entries', async () => {
+    const entry = { id: 'pay-1', type: 'collected', amount: 500, delta: 500, balance: 500, at: '2026-11-15T02:00:00.000Z', bookingCode: 'KDC-DX-CGJ59B5F', orderCode: null, reference: null, note: null };
+    replies.push(() => ok({ rows: [entry], total: 21, page: 1, pageSize: 20 }));
+    expect(await Profile.cashEntries(1)).toMatchObject({ code: 0, data: { data: [entry], current_page: 1, last_page: 2 } });
+    expect(calls[0].url).toMatch(/\/agent\/cash\/entries\?page=1&limit=20$/);
+  });
+  it('sends bookingRef when the request is raised from a booking', async () => {
+    replies.push(() => ok({ code: 'KDC-ST-000001' }));
+    await Help.request('Booking issue', 'The patient asked to reschedule', 'KDC-DX-CGJ59B5F');
+    expect(JSON.parse(String(calls[0].init.body))).toMatchObject({ subject: 'Booking issue', bookingRef: 'KDC-DX-CGJ59B5F' });
   });
 });

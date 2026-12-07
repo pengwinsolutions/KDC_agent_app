@@ -26,10 +26,68 @@ import { resetMockDb } from '../api/mockServer';
 import { endSession } from '../api/client';
 import { useSession } from '../store/session';
 import { showToast } from '../store/toast';
+import { openLegal } from '../domain/legal';
 import { markOpened, openFromPush, stopPush, syncUnread, useOnPush } from '../notifications/push';
-import type { AgentNotification, AgentService, TicketDetail } from '../domain/types';
-import { extractList, hasMorePages, normaliseStatus, relativeTime, rupee } from '../domain/rules';
+import type { AgentCashEntry, AgentNotification, AgentService, TicketDetail } from '../domain/types';
+import { extractList, formatDate, hasMorePages, normaliseStatus, relativeTime, rupee } from '../domain/rules';
 import { dialSupport } from '../store/appConfig';
+
+/* ======================================================= Cash ledger */
+
+const ENTRY_LABEL: Record<AgentCashEntry['type'], string> = { collected: 'Collected', deposited: 'Deposited', adjustment: 'Adjustment' };
+
+/** The agent's cash movements under the Cash card: what they collected and what KDC+ recorded as deposited. */
+function CashEntries() {
+  const { data, error } = useFocusFetch(() => Profile.cashEntries(1));
+  const [more, setMore] = useState<{ rows: AgentCashEntry[]; page: number; last: number } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // A fresh first page (focus) drops pages loaded before it.
+  const [firstPage, setFirstPage] = useState(data);
+  if (firstPage !== data) {
+    setFirstPage(data);
+    setMore(null);
+  }
+  if (error) return <P className="mt-3 text-caption text-ink-400">Couldn’t load your cash entries.</P>;
+  if (!data) return null;
+  const rows = [...data.data, ...(more?.rows ?? [])];
+  const page = more?.page ?? data.current_page;
+  const last = more?.last ?? data.last_page;
+  const loadMore = async () => {
+    setLoadingMore(true);
+    const r = await Profile.cashEntries(page + 1);
+    setLoadingMore(false);
+    if (r.code === 0 && r.data) setMore({ rows: [...(more?.rows ?? []), ...r.data.data], page: r.data.current_page, last: r.data.last_page });
+    else showToast(r.message || 'Couldn’t load more entries', 'critical');
+  };
+  return (
+    <Div className="mt-3 border-t border-ink-100 pt-3">
+      <P className="text-caption font-semibold uppercase tracking-[.08em] text-ink-400">Cash entries</P>
+      {rows.length === 0 ? (
+        <P className="mt-1.5 text-body-sm text-ink-500">No cash collected or deposited yet.</P>
+      ) : (
+        rows.map((e) => (
+          <Div key={e.id} className="mt-2 flex-row items-center justify-between gap-3">
+            <Div className="min-w-0 flex-1">
+              <P className="text-body-sm font-semibold text-ink-900">
+                {ENTRY_LABEL[e.type] ?? e.type}
+                {e.bookingCode || e.orderCode ? <Span className="font-normal text-ink-500"> · {e.bookingCode ?? e.orderCode}</Span> : null}
+              </P>
+              <P className="text-caption text-ink-400">{formatDate(String(e.at))}{e.type === 'deposited' && e.reference ? ` · Ref ${e.reference}` : ''}</P>
+            </Div>
+            <P className={`text-body-sm font-semibold tabular-nums ${e.delta < 0 ? 'text-critical-700' : 'text-vital-700'}`}>
+              {e.delta < 0 ? '−' : '+'}{rupee(Math.abs(e.delta))}
+            </P>
+          </Div>
+        ))
+      )}
+      {page < last ? (
+        <Btn onPress={loadMore} disabled={loadingMore} className="tap mt-2 self-start">
+          <Span className="text-body-sm font-semibold text-brand-600">{loadingMore ? 'Loading…' : 'Show more'}</Span>
+        </Btn>
+      ) : null}
+    </Div>
+  );
+}
 
 /* ============================================================ Profile */
 
@@ -71,7 +129,6 @@ export function ProfileScreen() {
     setConfirm(null);
   };
 
-  const policy = (path: 'privacy-policy' | 'terms' | 'refund-policy', title: string) => nav.navigate('policy', { params: { path, title } });
   const initials = (me?.name ?? 'KDC').split(' ').map((w) => w[0]).slice(0, 2).join('');
 
   return (
@@ -131,6 +188,7 @@ export function ProfileScreen() {
             <P className="mt-1 text-caption text-ink-400">
               {cash.lastDepositAt ? `Last deposit ${ago(String(cash.lastDepositAt))}. ` : ''}Deposit cash with KDC+ operations.
             </P>
+            <CashEntries />
           </Card>
         ) : cashError ? (
           // The figure couldn't load: say so (the agent hands this cash in), rather than hiding the card.
@@ -166,9 +224,9 @@ export function ProfileScreen() {
         </Group>
 
         <Group>
-          <ListRow icon={<Receipt className="h-[18px] w-[18px]" strokeWidth={2.1} />} title="Refund Policy" onClick={() => policy('refund-policy', 'Refund Policy')} />
-          <ListRow icon={<ShieldCheck className="h-[18px] w-[18px]" strokeWidth={2.1} />} title="Privacy Policy" onClick={() => policy('privacy-policy', 'Privacy Policy')} />
-          <ListRow icon={<FileText className="h-[18px] w-[18px]" strokeWidth={2.1} />} title="Terms and Conditions" onClick={() => policy('terms', 'Terms and Conditions')} last />
+          <ListRow icon={<Receipt className="h-[18px] w-[18px]" strokeWidth={2.1} />} title="Cancellation & Refund Policy" onClick={() => openLegal('refund')} />
+          <ListRow icon={<ShieldCheck className="h-[18px] w-[18px]" strokeWidth={2.1} />} title="Privacy Policy" onClick={() => openLegal('privacy')} />
+          <ListRow icon={<FileText className="h-[18px] w-[18px]" strokeWidth={2.1} />} title="Terms & Conditions" onClick={() => openLegal('terms')} last />
         </Group>
 
         <Group>
@@ -489,8 +547,12 @@ export function NotificationsScreen() {
 
 const SUBJECTS = ['Booking issue', 'Delivery issue', 'Payment problem', 'Test results', 'App not working', 'Other'];
 
+/** The server's subject length (support tickets). */
+export const SUBJECT_MIN = 4;
+
 export function HelpScreen() {
   const nav = useNav();
+  const bookingRef = useParams<'help'>()?.bookingRef;
   const [subject, setSubject] = useState('');
   const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<{ subject?: string; reason?: string }>({});
@@ -500,11 +562,12 @@ export function HelpScreen() {
   const submit = async () => {
     const e: typeof errors = {};
     if (!subject.trim()) e.subject = 'Choose or type a subject';
+    else if (subject.trim().length < SUBJECT_MIN) e.subject = `Type at least ${SUBJECT_MIN} characters`;
     if (reason.trim().length < 10) e.reason = 'Describe the issue in at least 10 characters';
     setErrors(e);
     if (e.subject || e.reason) return;
     setSending(true);
-    const r = await Help.request(subject.trim(), reason.trim());
+    const r = await Help.request(subject.trim(), reason.trim(), bookingRef);
     setSending(false);
     if (r.code === 0) {
       showToast('We’ve received your request', 'success');
@@ -515,7 +578,7 @@ export function HelpScreen() {
 
   return (
     <Screen padBottom={false}>
-      <ScreenHeader title="Get Help" />
+      <ScreenHeader title="Get Help" subtitle={bookingRef} />
       <Div className="mx-auto w-full max-w-[680px] gap-5 px-4 pb-[140px] pt-4">
         <Card elevation="tile">
           <Div className="flex-row items-center gap-3">
