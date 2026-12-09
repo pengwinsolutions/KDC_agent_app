@@ -79,6 +79,9 @@ export function notificationRoute(n: Pick<AgentNotification, 'type' | 'booking_i
     case 'support_ticket':
       // A reply or status change: the request's thread (the list when the code is missing).
       return n.ticket_code ? { screen: 'ticket', params: { code: n.ticket_code } } : { screen: 'tickets' };
+    case 'account':
+      // agent.cash_deposited: KDC+ recorded a hand-in; the cash in hand and its entries are on Profile.
+      return { screen: 'profile' };
     case 'campaign':
       // A campaign's text is in the inbox.
       return { screen: 'notifications' };

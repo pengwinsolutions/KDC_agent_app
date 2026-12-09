@@ -83,6 +83,16 @@ describe('a job in progress never looks closed on a network error', () => {
     replies.push(() => ({ status: 503, body: { code: 0, message: 'Down', data: null, errors: null } }));
     expect((await Bookings.active('KDC-DX-CGJ59B5F')).code).toBe(1);
   });
+  it('a cancelled booking (still readable by its agent) is no longer active', async () => {
+    replies.push(() => ok(booking({ status: 'cancelled', appStatus: 'REJECTED' })));
+    expect(await Bookings.active('KDC-DX-CGJ59B5F')).toEqual({ code: 0, data: [] });
+  });
+  it('a collected cash booking stays active until it is paid, then closes', async () => {
+    replies.push(() => ok(booking({ status: 'sample_collected', appStatus: 'COMPLETED', paymentType: 'cash', paymentStatus: 'unpaid' })));
+    expect((await Bookings.active('KDC-DX-CGJ59B5F')).data).toHaveLength(1);
+    replies.push(() => ok(booking({ status: 'sample_collected', appStatus: 'COMPLETED', paymentType: 'cash', paymentStatus: 'paid' })));
+    expect((await Bookings.active('KDC-DX-CGJ59B5F')).data).toEqual([]);
+  });
   it('gone (404) is an empty list', async () => {
     replies.push(() => ({ status: 404, body: { code: 0, message: 'Not found', data: null, errors: null } }));
     expect(await Bookings.active('KDC-DX-CGJ59B5F')).toEqual({ code: 0, data: [] });

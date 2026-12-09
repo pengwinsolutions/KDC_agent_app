@@ -25,6 +25,8 @@ interface AppConfigState {
   otpLength: number;
   /** The server's payments.cash switch: off, the agent collects by UPI only (the server refuses cash). */
   cashEnabled: boolean;
+  /** The server's payments.upi_qr switch: off, the server refuses payment QRs (the agent collects cash). */
+  upiEnabled: boolean;
   loaded: boolean;
   load: () => Promise<void>;
 }
@@ -35,6 +37,7 @@ export const useAppConfig = create<AppConfigState>((set) => ({
   supportPhone: API_CONFIG.useMock ? SUPPORT_PHONE : '',
   otpLength: DEFAULT_OTP_LENGTH,
   cashEnabled: true,
+  upiEnabled: true,
   loaded: false,
   load: () => {
     if (API_CONFIG.useMock) return Promise.resolve();
@@ -50,6 +53,7 @@ export const useAppConfig = create<AppConfigState>((set) => ({
         ...(phone ? { supportPhone: phone } : {}),
         ...(Number.isInteger(length) && length! >= 4 && length! <= 8 ? { otpLength: length! } : {}),
         cashEnabled: r.data.features?.['payments.cash'] !== false,
+        upiEnabled: r.data.features?.['payments.upi_qr'] !== false,
         loaded: true,
       });
     })();

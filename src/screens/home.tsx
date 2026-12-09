@@ -64,7 +64,18 @@ export function HomeScreen() {
   const startCollection = async (code: string) => {
     if (!coding) return null;
     const res = await Bookings.setStatus(coding.id, 'ONGOING', code);
-    if (res.code !== 0) return res.message || 'Couldn’t start collection';
+    if (res.code !== 0) {
+      // A wrong code uses up a try (the fifth locks it): the card catches up, showing the lock instead of the slider.
+      const fresh = await reload();
+      const now = fresh.code === 0 ? fresh.data?.find((x) => x.id === coding.id) : undefined;
+      if (fresh.code === 0 && (!now || now.code_locked || normaliseStatus(now.booking_status) !== 'ONMYWAY')) {
+        // Locked, or no longer on the way (reassigned, cancelled): another code can't help, so the sheet closes.
+        setCoding(null);
+        showToast(res.message || 'Couldn’t start collection', 'critical');
+        return null;
+      }
+      return res.message || 'Couldn’t start collection';
+    }
     const bookingId = coding.booking_id;
     setCoding(null);
     nav.navigate('test-details', { params: { bookingId } });
@@ -120,7 +131,15 @@ export function HomeScreen() {
       setRejecting(null);
       setRejectReason(null);
       reload();
-    } else showToast(res.message || 'Couldn’t reject the booking', 'critical');
+    } else {
+      showToast(res.message || 'Couldn’t reject the booking', 'critical');
+      // Refused because it moved on (started, reassigned, cancelled): the list shows where it is now.
+      if (res.status === 409 || res.status === 404) {
+        setRejecting(null);
+        setRejectReason(null);
+        reload();
+      }
+    }
   };
 
   const deliveryCounts = {

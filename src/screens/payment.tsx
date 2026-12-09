@@ -27,7 +27,7 @@ type Outcome = { kind: 'completed' | 'collected'; method: Method; booking: Booki
 export function CollectPaymentScreen() {
   const nav = useNav();
   const { bookingId, mode = 'booking', completeAfter = true, returnTo } = useParams<'collect-payment'>();
-  const { data: booking, loading, error } = useFocusFetch(() => Bookings.details(bookingId));
+  const { data: booking, loading, error, reload } = useFocusFetch(() => Bookings.details(bookingId));
   const [busy, setBusy] = useState(false);
   const [upi, setUpi] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
@@ -36,6 +36,7 @@ export function CollectPaymentScreen() {
   /** The booking's payment is recorded (or the bank confirmed it): a retry doesn't record it again. */
   const paidDone = useRef(false);
   const cashEnabled = useAppConfig((s) => s.cashEnabled);
+  const upiEnabled = useAppConfig((s) => s.upiEnabled);
 
   const dueMode = mode === 'cash_due';
   const amount = booking ? (dueMode ? booking.cash_due : booking.amount) : 0;
@@ -109,7 +110,7 @@ export function CollectPaymentScreen() {
         <ScreenHeader title={dueMode ? 'Added Patient Payment' : 'Collect Cash'} />
         <Div className="gap-3 p-4">
           {error ? (
-            <StateBlock icon={<X className="h-[26px] w-[26px]" strokeWidth={2.2} />} tone="critical" title="Couldn’t load the booking" body={error} />
+            <StateBlock icon={<X className="h-[26px] w-[26px]" strokeWidth={2.2} />} tone="critical" title="Couldn’t load the booking" body={error} primary={<Button size="md" onClick={() => reload('initial')}>Try again</Button>} />
           ) : (
             <PageLoader label="Loading booking" />
           )}
@@ -184,15 +185,20 @@ export function CollectPaymentScreen() {
 
       <StickyBar>
         <Div className="gap-2.5">
-          <Button variant="secondary" icon={<QrCode className="h-[18px] w-[18px] text-brand-700" strokeWidth={2.2} />} disabled={busy} onClick={() => setUpi(true)}>
-            Show QR / UPI
-          </Button>
+          {/* Each method only while KDC+ has it on (the server refuses a switched-off one). */}
+          {upiEnabled ? (
+            <Button variant="secondary" icon={<QrCode className="h-[18px] w-[18px] text-brand-700" strokeWidth={2.2} />} disabled={busy} onClick={() => setUpi(true)}>
+              Show QR / UPI
+            </Button>
+          ) : null}
           {cashEnabled ? (
             <Button variant="success" loading={busy && !upi} icon={<Banknote className="h-[18px] w-[18px] text-white" strokeWidth={2.2} />} onClick={() => confirm('Cash')}>
               {completeAfter ? 'Mark Collected & Complete' : 'Mark as Collected'}
             </Button>
           ) : (
-            <P className="text-center text-body-sm text-ink-500">Cash collection is off right now. Collect by UPI.</P>
+            <P className="text-center text-body-sm text-ink-500">
+              {upiEnabled ? 'Cash collection is off right now. Collect by UPI.' : 'Payment collection is off right now. Call KDC+ for help.'}
+            </P>
           )}
         </Div>
       </StickyBar>

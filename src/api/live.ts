@@ -88,7 +88,8 @@ function ageFromDob(dob: string): number {
 const samplesOf = (p: ApiPerson): Sample[] => p.samples.map((s) => ({ sample_id: s.barcode, color: TUBES[s.tube]?.color ?? s.tube.toLowerCase() }));
 
 /** Paid in full, or paid and then partly refunded (a person was dropped): nothing is left to collect. */
-export const isPaid = (b: Pick<ApiBooking, 'paymentStatus'>) => b.paymentStatus === 'paid' || b.paymentStatus === 'partially_refunded';
+/** Nothing left to collect: paid, partly refunded, or waived (a ₹0 booking). */
+export const isPaid = (b: Pick<ApiBooking, 'paymentStatus'>) => b.paymentStatus === 'paid' || b.paymentStatus === 'partially_refunded' || b.paymentStatus === 'waived';
 
 /** The cash due still to collect (older servers send no `cashDueOutstanding`: then all of it, unless collected). */
 export const dueOf = (b: Pick<ApiBooking, 'cashDue' | 'cashDueCollected' | 'cashDueOutstanding'>) =>
@@ -228,11 +229,20 @@ export const Profile = {
 
 const STATUS_TO_SERVER: Partial<Record<BookingStatus, string>> = { ONMYWAY: 'agent_on_the_way', ONGOING: 'collecting', COMPLETED: 'sample_collected' };
 
+/**
+ * Still the agent's work, as the server's `scope=active` list counts it: the visit is under way, or a collected
+ * cash booking is still unpaid. A cancelled booking stays readable by its agent (GET agent/bookings/:code), so a
+ * single booking is checked too.
+ */
+export const isActiveJob = (b: Pick<ApiBooking, 'status' | 'appStatus' | 'paymentType' | 'paymentStatus'>) =>
+  b.appStatus === 'ACCEPTED' || b.appStatus === 'ONMYWAY' || b.appStatus === 'ONGOING' || (b.status === 'sample_collected' && b.paymentType === 'cash' && !isPaid(b));
+
 export const Bookings = {
   async active(bookingId?: string): Promise<Envelope<Booking[]>> {
     if (bookingId) {
       const r = await getBooking(codeOf(bookingId));
-      if (r.code === 0 && r.data) return { code: 0, data: [toBooking(r.data)] };
+      // Cancelled, or closed and paid: no longer active (the collection screen shows it's gone).
+      if (r.code === 0 && r.data) return { code: 0, data: isActiveJob(r.data) ? [toBooking(r.data)] : [] };
       // Gone or no longer yours (404/403): an empty list. A network or server error stays an error, so a
       // flaky link never makes a job in progress look closed.
       return r.status === 404 || r.status === 403 ? { code: 0, data: [] } : (r as unknown as Envelope<Booking[]>);
@@ -321,9 +331,9 @@ export const Bookings = {
     }
     return mapped(r, (q) => ({ qr_image: q.imageUrl, amount: q.amount, payee_name: 'KDC+ Healthcare', status: q.status }));
   },
-  /** Whether the bank has confirmed the latest QR: created (waiting), paid, or cancelled (expired). */
-  qrStatus: async (bookingId: string): Promise<Envelope<{ status: string }>> =>
-    mapped(await liveRequest<{ status: string }>('GET', `agent/bookings/${codeOf(bookingId)}/payment-qr`), (q) => ({ status: q.status })),
+  /** Whether the bank has confirmed the latest QR of this kind (the booking amount, or the cash due): created (waiting), paid, or cancelled (expired). */
+  qrStatus: async (bookingId: string, forCashDue = false): Promise<Envelope<{ status: string }>> =>
+    mapped(await liveRequest<{ status: string }>('GET', `agent/bookings/${codeOf(bookingId)}/payment-qr?cashDue=${forCashDue}`), (q) => ({ status: q.status })),
   /** No bridged calling: hands back the collection contact's number for the phone's dialer. */
   async callPatient(id: number): Promise<Envelope<{ phone: string }>> {
     const current = await getBooking(codeOf(id));

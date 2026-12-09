@@ -58,6 +58,7 @@ describe('where an inbox row opens', () => {
     expect(notificationRoute({ type: 'agent.booking_assigned', target: 'lab_booking', booking_id: 'KDC-DX-1' })).toEqual({ screen: 'booking-details', params: { bookingId: 'KDC-DX-1' } });
     expect(notificationRoute({ type: 'agent.support_replied', target: 'support_ticket' })).toEqual({ screen: 'tickets' });
     expect(notificationRoute({ type: 'agent.support_replied', target: 'support_ticket', ticket_code: 'KDC-ST-0001' })).toEqual({ screen: 'ticket', params: { code: 'KDC-ST-0001' } });
+    expect(notificationRoute({ type: 'agent.cash_deposited', target: 'account' })).toEqual({ screen: 'profile' });
     expect(notificationRoute({ type: 'x', target: 'payout' })).toBeNull();
   });
 

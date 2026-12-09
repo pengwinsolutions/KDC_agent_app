@@ -591,10 +591,11 @@ describe('public config', () => {
     replies.push((url, init) => {
       expect(url).toBe('https://api.test/api/v1/config/public?app=agent');
       expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
-      return ok({ app: { supportPhone: '+911800000000' }, auth: { otpLength: 6 } });
+      return ok({ app: { supportPhone: '+911800000000' }, auth: { otpLength: 6 }, features: { 'payments.cash': true, 'payments.upi_qr': false } });
     });
     await useAppConfig.getState().load();
-    expect(useAppConfig.getState()).toMatchObject({ supportPhone: '+911800000000', otpLength: 6, loaded: true });
+    // UPI QR switched off by KDC+: the payment screen offers cash only.
+    expect(useAppConfig.getState()).toMatchObject({ supportPhone: '+911800000000', otpLength: 6, cashEnabled: true, upiEnabled: false, loaded: true });
     await useAppConfig.getState().load(); // once per launch
     expect(calls.filter((c) => c.url.includes('config/public'))).toHaveLength(2);
   });

@@ -43,7 +43,7 @@ const demo = {
     collectCashDue: (bookingId: string) => api.post<Booking>('secure/collect-cash-due', { booking_id: bookingId }),
     /** The demo's QR is the company UPI ID; the agent confirms the payment by hand. */
     paymentQr: (_bookingId?: string, _forCashDue?: boolean) => api.get('secure/payment-qr'),
-    qrStatus: (_bookingId: string): Promise<Envelope<{ status: string }>> => Promise.resolve({ code: 0, data: { status: 'created' } }),
+    qrStatus: (_bookingId: string, _forCashDue = false): Promise<Envelope<{ status: string }>> => Promise.resolve({ code: 0, data: { status: 'created' } }),
     callPatient: (id: number) => api.post('secure/booking/call-patient', { booking_id: id }),
     callLog: (id: number, event_type: 'INITIATED' | 'SUCCESS' | 'FAILED', message?: string) =>
       api.post('secure/booking/call-log', { booking_id: id, event_type, message, timestamp: new Date().toISOString() }),

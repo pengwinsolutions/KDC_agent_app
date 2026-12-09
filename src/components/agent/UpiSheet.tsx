@@ -31,7 +31,7 @@ export function UpiSheet({
   onReceived: () => void;
   onClose: () => void;
 }) {
-  const [state, setState] = useState<'loading' | 'error' | 'ready' | 'expired' | 'failed'>('loading');
+  const [state, setState] = useState<'loading' | 'error' | 'ready' | 'expired' | 'failed' | 'paid'>('loading');
   const [qr, setQr] = useState<UpiData | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   // The caller passes a fresh callback each render; keep the latest without reloading the QR.
@@ -42,7 +42,10 @@ export function UpiSheet({
     setState('loading');
     const res = await Bookings.paymentQr(bookingId, forCashDue);
     // Live: an already-confirmed payment needs no QR.
-    if (LIVE && res.code === 0 && (res.data as { status?: string } | undefined)?.status === 'paid') return received.current();
+    if (LIVE && res.code === 0 && (res.data as { status?: string } | undefined)?.status === 'paid') {
+      setState('paid');
+      return received.current();
+    }
     // The QR collects what the server put on it (e.g. after people were added): show that, not the screen's figure.
     const serverAmount = (res.data as { amount?: unknown } | undefined)?.amount;
     const data = res.code === 0 ? normaliseQr(res.data, typeof serverAmount === 'number' ? serverAmount : amount, note) : null;
@@ -60,10 +63,11 @@ export function UpiSheet({
     if (!LIVE || !visible || state !== 'ready' || !bookingId) return;
     let alive = true;
     const timer = setInterval(async () => {
-      const r = await Bookings.qrStatus(bookingId);
+      const r = await Bookings.qrStatus(bookingId, forCashDue);
       if (!alive || r.code !== 0) return;
       if (r.data?.status === 'paid') {
         clearInterval(timer);
+        setState('paid');
         received.current();
       } else if (r.data?.status === 'cancelled') {
         clearInterval(timer);
@@ -78,7 +82,7 @@ export function UpiSheet({
       alive = false;
       clearInterval(timer);
     };
-  }, [visible, state, bookingId]);
+  }, [visible, state, bookingId, forCashDue]);
 
   return (
     <ModalSheet visible={visible} onClose={onClose} title="Collect by UPI" subtitle="Ask the customer to scan with any UPI app">
@@ -108,6 +112,18 @@ export function UpiSheet({
           <Div className="mt-4 w-[180px]">
             <Button variant="secondary" size="md" icon={<RefreshCw className="h-[16px] w-[16px] text-brand-700" strokeWidth={2.4} />} onClick={load}>
               New QR
+            </Button>
+          </Div>
+        </Div>
+      )}
+      {state === 'paid' && (
+        // The bank confirmed it. Recording it (and completing) can still fail, e.g. offline: the agent retries here.
+        <Div className="items-center py-10">
+          <P className="text-title-sm text-ink-900">Payment confirmed by the bank</P>
+          <P className="mt-1 px-6 text-center text-body-sm text-ink-500">{busy ? 'Completing the booking…' : 'If it didn’t go through, tap Continue to try again.'}</P>
+          <Div className="mt-4 w-[180px]">
+            <Button variant="success" size="md" loading={busy} onClick={() => received.current()}>
+              Continue
             </Button>
           </Div>
         </Div>

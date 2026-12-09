@@ -165,3 +165,26 @@ describe('support requests', () => {
     await ReactTestRenderer.act(async () => tree.unmount());
   });
 });
+
+describe('collect payment', () => {
+  it('offers only the methods KDC+ has switched on', async () => {
+    const { useAppConfig } = require('../src/store/appConfig') as typeof import('../src/store/appConfig');
+    const params = { bookingId: 'KDC-HC-10418', mode: 'booking', completeAfter: true };
+    try {
+      useAppConfig.setState({ upiEnabled: false, cashEnabled: true });
+      let tree = await mount('collect-payment', params, 1500);
+      let t = texts(tree);
+      expect(t).not.toContain('Show QR / UPI');
+      expect(t).toContain('Mark Collected & Complete');
+      await ReactTestRenderer.act(async () => tree.unmount());
+
+      useAppConfig.setState({ upiEnabled: false, cashEnabled: false });
+      tree = await mount('collect-payment', params, 1500);
+      t = texts(tree);
+      expect(t).toContain('Payment collection is off right now. Call KDC+ for help.');
+      await ReactTestRenderer.act(async () => tree.unmount());
+    } finally {
+      useAppConfig.setState({ upiEnabled: true, cashEnabled: true });
+    }
+  });
+});

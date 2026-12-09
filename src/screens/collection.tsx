@@ -19,11 +19,12 @@ import { ScannerModal } from '../components/agent/Scanner';
 import { UnableSheet } from '../components/agent/UnableSheet';
 import { useNav, useParams } from '../navigation/navigation';
 import { useFocusFetch } from '../hooks/useFocusFetch';
+import { useOnPush } from '../notifications/push';
 import { Bookings } from '../api/endpoints';
 import { showToast } from '../store/toast';
 import type { Booking } from '../domain/types';
 import {
-  addressLine, ageFromDob, cashDuePending, dobFromAge, duplicateBarcode, formatDate, isPatientDone, patientsOf, proceedCase, resolveTime, rupee,
+  addressLine, ageFromDob, cashDuePending, dobFromAge, duplicateBarcode, formatDate, isPatientDone, normaliseStatus, patientsOf, proceedCase, resolveTime, rupee,
   patientSlots, testCount, tubeColour, type PatientRef, type TubeSlot,
 } from '../domain/rules';
 
@@ -58,6 +59,8 @@ export function TestDetailsScreen() {
   const { bookingId, justCollectedKey } = useParams<'test-details'>();
   const { data, loading, error, reload } = useFocusFetch(() => Bookings.active(bookingId));
   const booking: Booking | undefined = (data as Booking[] | null)?.[0];
+  // Cancelled or reassigned while the agent is here (agent.booking_cancelled): the screen catches up.
+  useOnPush(reload);
   const collectedKeys = useJustCollected((s) => s.keys[bookingId]);
   const clearedKeys = useDueCleared((s) => s.ids);
   const { calling, call } = useCallPatient();
@@ -94,7 +97,11 @@ export function TestDetailsScreen() {
             tone="critical"
             title="Booking not available"
             body={error ?? 'This booking is no longer active.'}
-            primary={<Button size="md" onClick={() => nav.resetTo('home')}>Back to bookings</Button>}
+            primary={
+              // A load error (offline, server) can be retried; a booking that's gone can only go back.
+              error ? <Button size="md" onClick={() => reload('initial')}>Try again</Button> : <Button size="md" onClick={() => nav.resetTo('home')}>Back to bookings</Button>
+            }
+            secondary={error ? <Button size="md" variant="tertiary" onClick={() => nav.resetTo('home')}>Back to bookings</Button> : undefined}
           />
         </Div>
       </Screen>
@@ -102,6 +109,8 @@ export function TestDetailsScreen() {
   }
 
   const pcase = proceedCase(booking, dueClearedLocal);
+  // People can be added, and the visit given up, only while collecting (the server refuses both after it).
+  const collecting = normaliseStatus(booking.booking_status) === 'ONGOING';
   const proceed = () => {
     if (!allDone) {
       setShake((n) => n + 1);
@@ -159,7 +168,7 @@ export function TestDetailsScreen() {
         <Card elevation="card">
           <Div className="flex-row items-center justify-between">
             <P className="text-caption font-semibold tabular-nums text-ink-400">{booking.booking_id}</P>
-            <StatusPill status="ONGOING" />
+            <StatusPill status={booking.booking_status} />
           </Div>
           <P className="mt-2 text-title-sm text-ink-900">{booking.plan_name}</P>
           <Div className="mt-2.5 flex-row flex-wrap gap-x-4 gap-y-1.5">
@@ -218,7 +227,7 @@ export function TestDetailsScreen() {
             })}
           </Div>
 
-          <Btn onPress={() => setAdding(true)} className="tap mt-3 flex-row items-center gap-3 rounded-tile border border-dashed border-brand-200 bg-brand-50/50 p-3.5 text-left">
+          {collecting && <Btn onPress={() => setAdding(true)} className="tap mt-3 flex-row items-center gap-3 rounded-tile border border-dashed border-brand-200 bg-brand-50/50 p-3.5 text-left">
             <Span className="flex-col h-[38px] w-[38px] items-center justify-center rounded-full bg-brand-600">
               <UserPlus className="h-[18px] w-[18px] text-white" strokeWidth={2.2} />
             </Span>
@@ -227,13 +236,13 @@ export function TestDetailsScreen() {
               <P className="text-caption text-ink-500">Someone else at this address wants the same tests</P>
             </Div>
             <ChevronRight className="h-[18px] w-[18px] text-brand-400" strokeWidth={2.2} />
-          </Btn>
+          </Btn>}
         </Card>
 
-        <Btn onPress={() => setUnable(true)} className="tap flex-row h-[40px] items-center justify-center gap-1.5 self-center px-4">
+        {collecting && <Btn onPress={() => setUnable(true)} className="tap flex-row h-[40px] items-center justify-center gap-1.5 self-center px-4">
           <X className="h-[15px] w-[15px] text-critical-600" strokeWidth={2.6} />
           <Span className="text-body-sm font-semibold text-critical-600">Unable to collect</Span>
-        </Btn>
+        </Btn>}
       </Div>
 
       <StickyBar>
@@ -429,7 +438,7 @@ function SheetField({ label, hint, error, required, children }: { label: string;
 export function SampleScreen() {
   const nav = useNav();
   const { bookingId, patientKey } = useParams<'sample'>();
-  const { data: booking, loading, error } = useFocusFetch(() => Bookings.details(bookingId));
+  const { data: booking, loading, error, reload } = useFocusFetch(() => Bookings.details(bookingId));
   const [scanned, setScanned] = useState<Record<string, string>>({});
   const [scanning, setScanning] = useState<TubeSlot | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -494,7 +503,7 @@ export function SampleScreen() {
         <ScreenHeader title="Collect samples" />
         <Div className="gap-3 p-4">
           {error ? (
-            <StateBlock icon={<X className="h-[26px] w-[26px]" strokeWidth={2.2} />} tone="critical" title="Couldn’t load the booking" body={error} />
+            <StateBlock icon={<X className="h-[26px] w-[26px]" strokeWidth={2.2} />} tone="critical" title="Couldn’t load the booking" body={error} primary={<Button size="md" onClick={() => reload('initial')}>Try again</Button>} />
           ) : (
             <PageLoader label="Loading booking" />
           )}
@@ -578,7 +587,8 @@ export function SampleScreen() {
             <Button icon={<ScanLine className="h-[18px] w-[18px] text-white" strokeWidth={2.4} />} disabled={!slots.length} onClick={() => nextSlot && setScanning(nextSlot)}>
               {`Scan ${remaining} more ${remaining === 1 ? 'tube' : 'tubes'}`}
             </Button>
-            {count > 0 && (
+            {/* Live: every tube this person needs goes in one submission (a partial set is refused), so no early submit. */}
+            {count > 0 && !patient.labSamples && (
               <Button variant="text" size="sm" loading={submitting} onClick={submit}>
                 {`Submit ${count} scanned now`}
               </Button>
