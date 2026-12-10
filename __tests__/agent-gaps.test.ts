@@ -3,7 +3,7 @@ jest.mock('../src/api/config', () => ({ API_CONFIG: { useMock: false, baseUrl: '
 
 import { dueOf, idOf, toBooking, type ApiBooking } from '../src/api/live';
 import { Bookings, Help, Profile } from '../src/api/endpoints';
-import { duplicateBarcode, proceedCase, unableReason } from '../src/domain/rules';
+import { duplicateBarcode, proceedCase, statusMeta, unableReason } from '../src/domain/rules';
 import { dialable } from '../src/utils/dialable';
 import { useSession } from '../src/store/session';
 
@@ -155,4 +155,9 @@ describe('cash ledger and support reference', () => {
     await Help.request('Booking issue', 'The patient asked to reschedule', 'KDC-DX-CGJ59B5F');
     expect(JSON.parse(String(calls[0].init.body))).toMatchObject({ subject: 'Booking issue', bookingRef: 'KDC-DX-CGJ59B5F' });
   });
+});
+
+it('live: a cancelled booking (sent as REJECTED) is labelled Cancelled, not Rejected', () => {
+  expect(statusMeta('REJECTED')).toMatchObject({ label: 'Cancelled', tone: 'critical' });
+  expect(statusMeta('ONMYWAY').label).toBe('On the way');
 });

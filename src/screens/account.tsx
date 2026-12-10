@@ -1,6 +1,6 @@
 /** Profile, History, Notifications, Need Help and policy pages (spec 7–10). */
 import { resetCollectionState } from './collection';
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { Btn, Div, P, Span, TextField } from '../components/primitives/index';
@@ -21,14 +21,15 @@ import type { WorkTab } from '../navigation/routes';
 import { ConfirmDialog, Grid, useColumns } from '../components/agent';
 import { useNav, useParams } from '../navigation/navigation';
 import { useFocusFetch } from '../hooks/useFocusFetch';
-import { Cms, Deliveries, Help, Notifications, Profile, Bookings, LIVE } from '../api/endpoints';
+import { useMorePages } from '../hooks/useMorePages';
+import { Cms, Deliveries, Help, Notifications, Profile, Bookings, HISTORY_PAGE, LIVE } from '../api/endpoints';
 import { resetMockDb } from '../api/mockServer';
 import { endSession } from '../api/client';
 import { useSession } from '../store/session';
 import { showToast } from '../store/toast';
 import { openLegal } from '../domain/legal';
 import { markOpened, openFromPush, stopPush, syncUnread, useOnPush } from '../notifications/push';
-import type { AgentCashEntry, AgentNotification, AgentService, TicketDetail } from '../domain/types';
+import type { AgentCashEntry, AgentNotification, AgentService, Booking, Delivery, TicketDetail } from '../domain/types';
 import { extractList, formatDate, hasMorePages, normaliseStatus, relativeTime, rupee } from '../domain/rules';
 import { dialSupport } from '../store/appConfig';
 
@@ -303,7 +304,7 @@ function WorkSwitch({ value, onTab }: { value: WorkTab; onTab: (t: WorkTab) => v
 function PastDeliveries({ both, onTab }: { both: boolean; onTab: (t: WorkTab) => void }) {
   const nav = useNav();
   const { data, loading, error, refreshing, refresh, reload } = useFocusFetch(() => Deliveries.past());
-  const list = data ?? [];
+  const { list, more, loadingMore, loadMore } = useMorePages(data, Deliveries.past, deliveryKey, HISTORY_PAGE);
   const delivered = list.filter((d) => d.status === 'DELIVERED').length;
   const other = list.length - delivered;
 
@@ -330,6 +331,7 @@ function PastDeliveries({ both, onTab }: { both: boolean; onTab: (t: WorkTab) =>
             render={(d) => <DeliveryCard delivery={d} variant="past" onOpen={() => nav.navigate('delivery-details', { params: { code: d.code } })} />}
           />
         )}
+        {!loading && !error && more ? <LoadMore loading={loadingMore} onPress={loadMore} /> : null}
       </Div>
     </Screen>
   );
@@ -338,7 +340,8 @@ function PastDeliveries({ both, onTab }: { both: boolean; onTab: (t: WorkTab) =>
 function PastBookings({ both, onTab }: { both: boolean; onTab: (t: WorkTab) => void }) {
   const nav = useNav();
   const { data, loading, error, refreshing, refresh, reload } = useFocusFetch(() => Bookings.past());
-  const list = extractList(data ?? []);
+  const first = useMemo(() => (data ? (extractList(data) as Booking[]) : null), [data]);
+  const { list, more, loadingMore, loadMore } = useMorePages(first, Bookings.past, bookingKey, HISTORY_PAGE);
   const completed = list.filter((b: any) => ['COMPLETED', 'PAID'].includes(normaliseStatus(b.booking_status))).length;
   const rejected = list.filter((b: any) => normaliseStatus(b.booking_status) === 'REJECTED').length;
 
@@ -366,8 +369,23 @@ function PastBookings({ both, onTab }: { both: boolean; onTab: (t: WorkTab) => v
             render={(b: any) => <BookingCard booking={b} variant="past" onOpen={() => nav.navigate('booking-details', { params: { bookingId: b.booking_id } })} />}
           />
         )}
+        {!loading && !error && more ? <LoadMore loading={loadingMore} onPress={loadMore} /> : null}
       </Div>
     </Screen>
+  );
+}
+
+const deliveryKey = (d: Delivery) => d.code;
+const bookingKey = (b: Booking) => String(b.id);
+
+/** Older history, a page at a time. */
+function LoadMore({ loading, onPress }: { loading: boolean; onPress: () => void }) {
+  return (
+    <Div className="mt-4">
+      <Button variant="secondary" size="md" loading={loading} onClick={onPress}>
+        Load older
+      </Button>
+    </Div>
   );
 }
 

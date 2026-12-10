@@ -92,7 +92,7 @@ export function BookingCard({
         <Div className="border-t border-ink-100 px-4 pb-4 pt-3.5">
           <Div className="flex-row items-start gap-2.5 rounded-tile bg-critical-50 p-3">
             <Lock className="mt-[1px] h-[16px] w-[16px] shrink-0 text-critical-700" strokeWidth={2.2} />
-            <P className="min-w-0 flex-1 text-body-sm leading-[19px] text-critical-700">Collection code locked after too many wrong tries. Call KDC+ to reset it.</P>
+            <P className="min-w-0 flex-1 text-body-sm leading-[19px] text-critical-700">Collection code locked after too many wrong tries. Call KDC+ to reset it; this card unlocks once it’s reset.</P>
           </Div>
           <Btn onPress={callKdc} className="tap mt-2.5 flex-row h-[44px] items-center justify-center gap-1.5 rounded-[14px] bg-brand-600">
             <Phone className="h-[16px] w-[16px] text-white" strokeWidth={2.3} />

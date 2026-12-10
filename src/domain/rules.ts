@@ -21,7 +21,10 @@ export const STATUS_META: Record<string, { label: string; tone: StatusTone; slid
 };
 
 export function statusMeta(s: string) {
-  return STATUS_META[normaliseStatus(s)] ?? { label: String(s || 'Unknown'), tone: 'neutral' as StatusTone };
+  const key = normaliseStatus(s);
+  // Live: a booking the agent rejects goes back to operations and leaves their lists, so REJECTED here means cancelled.
+  if (key === 'REJECTED' && !API_CONFIG.useMock) return { ...STATUS_META.REJECTED, label: 'Cancelled' };
+  return STATUS_META[key] ?? { label: String(s || 'Unknown'), tone: 'neutral' as StatusTone };
 }
 
 /** The only order the server accepts. */

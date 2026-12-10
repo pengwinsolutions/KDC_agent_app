@@ -249,7 +249,8 @@ export const Bookings = {
     }
     return mapped(await liveRequest<ApiBooking[]>('GET', 'agent/bookings?scope=active'), (rows) => rows.map(toBooking));
   },
-  past: async (): Promise<Envelope<Booking[]>> => mapped(await liveRequest<ApiBooking[]>('GET', 'agent/bookings?scope=past'), (rows) => rows.map(toBooking)),
+  /** Newest first, a page (from 1) of up to HISTORY_PAGE; a full page means there may be more. */
+  past: async (page = 1): Promise<Envelope<Booking[]>> => mapped(await liveRequest<ApiBooking[]>('GET', `agent/bookings?scope=past${page > 1 ? `&page=${page}` : ''}`), (rows) => rows.map(toBooking)),
   details: async (bookingId: string): Promise<Envelope<Booking>> => mapped(await getBooking(codeOf(bookingId)), toBooking),
 
   /**
@@ -441,7 +442,7 @@ export const Deliveries = {
   /** Out with you, or failed (bring the parcel back). */
   active: async (): Promise<Envelope<Delivery[]>> => mapped(await liveRequest<ApiDelivery[]>('GET', 'agent/deliveries?scope=active'), (rows) => rows.map(toDelivery)),
   /** Delivered, returned, or given to someone else (read-only). */
-  past: async (): Promise<Envelope<Delivery[]>> => mapped(await liveRequest<ApiDelivery[]>('GET', 'agent/deliveries?scope=past'), (rows) => rows.map(toDelivery)),
+  past: async (page = 1): Promise<Envelope<Delivery[]>> => mapped(await liveRequest<ApiDelivery[]>('GET', `agent/deliveries?scope=past${page > 1 ? `&page=${page}` : ''}`), (rows) => rows.map(toDelivery)),
   details: async (code: string): Promise<Envelope<Delivery>> => mapped(await liveRequest<ApiDelivery>('GET', deliveryPath(code)), toDelivery),
   /** Optional and idempotent: the parcel is collected from the pharmacy. */
   pickedUp: async (code: string): Promise<Envelope<Delivery>> => mapped(await liveRequest<ApiDelivery>('POST', deliveryPath(code, 'picked-up'), {}), toDelivery),

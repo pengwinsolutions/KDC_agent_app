@@ -29,7 +29,8 @@ const demo = {
   },
   Bookings: {
     active: (bookingId?: string) => api.post<Booking[]>('secure/bookings/active', bookingId ? { booking_id: bookingId } : {}),
-    past: () => api.post<Booking[]>('secure/bookings/past', {}),
+    /** The demo's history is a single page. */
+    past: (page = 1) => (page > 1 ? Promise.resolve<Envelope<Booking[]>>({ code: 0, data: [] }) : api.post<Booking[]>('secure/bookings/past', {})),
     details: (bookingId: string) => api.post<Booking>('secure/bookingdetails', { booking_id: bookingId }),
     /** Uses the numeric id, as the spec's API does. */
     setStatus: (id: number, status: BookingStatus, otp?: string, _reason?: string) =>
@@ -51,7 +52,7 @@ const demo = {
   /** Medicine deliveries (the backend's /agent/deliveries); the demo answers them with sample orders. */
   Deliveries: {
     active: () => api.get<Delivery[]>('secure/deliveries/active'),
-    past: () => api.get<Delivery[]>('secure/deliveries/past'),
+    past: (page = 1) => (page > 1 ? Promise.resolve<Envelope<Delivery[]>>({ code: 0, data: [] }) : api.get<Delivery[]>('secure/deliveries/past')),
     details: (code: string) => api.get<Delivery>(`secure/deliveries/${code}`),
     pickedUp: (code: string) => api.post<Delivery>(`secure/deliveries/${code}/picked-up`, {}),
     deliver: (code: string, otp: string, opts: { deliveredTo?: string; podFileId?: number } = {}) =>
@@ -83,6 +84,9 @@ const demo = {
 type Api = { [G in keyof typeof demo]: { [F in keyof (typeof demo)[G]]: (...args: never[]) => Promise<Envelope> } };
 const impl = (API_CONFIG.useMock ? demo : live) satisfies Api;
 const chosen = impl as unknown as typeof demo & typeof live;
+
+/** The server's history page size: a full page means there may be more. */
+export const HISTORY_PAGE = 100;
 
 /** True when the app runs on the KDC+ backend (live-only flows: typed collection code, bank-confirmed UPI, direct dialling). */
 export const LIVE = !API_CONFIG.useMock;

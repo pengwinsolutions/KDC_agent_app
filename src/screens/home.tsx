@@ -1,5 +1,6 @@
 /** Home — active bookings (spec 4.4) and, for delivery agents, active medicine deliveries. */
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import { View } from 'react-native';
 import { Btn, Div, P, Span } from '../components/primitives/index';
 import { Bell, ClipboardCheck, Inbox, Package, User, X } from '../components/primitives/icons';
@@ -28,6 +29,9 @@ import type { Booking } from '../domain/types';
 import { cashToCollect, normaliseStatus } from '../domain/rules';
 import { profile } from '../mock-data/seed';
 
+/** How often Home re-checks a locked collection code (operations may have reset it). */
+export const LOCKED_RECHECK_MS = 15_000;
+
 export function HomeScreen() {
   const nav = useNav();
   const unread = useSession((s) => s.unread);
@@ -39,6 +43,15 @@ export function HomeScreen() {
   const bookings = data ?? [];
   // A push (a job assigned or cancelled): the list updates without pulling to refresh.
   useOnPush(reload);
+  // A locked collection code: operations reset it over the phone, and no push reaches this phone,
+  // so the list checks again every little while until the card unlocks.
+  const focused = useIsFocused();
+  const anyLocked = LIVE && bookings.some((b) => b.code_locked && normaliseStatus(b.booking_status) === 'ONMYWAY');
+  useEffect(() => {
+    if (!anyLocked || !focused) return;
+    const timer = setInterval(() => void reload(), LOCKED_RECHECK_MS);
+    return () => clearInterval(timer);
+  }, [anyLocked, focused, reload]);
   const { calling, call } = useCallPatient();
   const [rejecting, setRejecting] = useState<Booking | null>(null);
   const [rejectReason, setRejectReason] = useState<string | null>(null);
@@ -49,8 +62,8 @@ export function HomeScreen() {
   const firstName = (LIVE ? (me?.name ?? '') : profile.name).split(' ')[0];
   const deliveriesQ = useFocusFetch(() => Deliveries.active());
   const deliveries = deliveriesQ.data ?? [];
-  // Deliveries still out stay visible even if operations removed the delivery skill meanwhile.
-  const { tab, setTab, both } = useWorkTab(me, useParams<'home'>()?.tab, deliveries.length);
+  // Deliveries and collections still assigned stay visible even if operations removed that skill meanwhile.
+  const { tab, setTab, both } = useWorkTab(me, useParams<'home'>()?.tab, deliveries.length, bookings.length);
   const reloadDeliveries = deliveriesQ.reload;
   // A delivery assigned or taken away (agent.delivery_assigned / _unassigned): the list updates too.
   useOnPush(reloadDeliveries);
@@ -100,6 +113,9 @@ export function HomeScreen() {
     async (b: Booking) => {
       const status = normaliseStatus(b.booking_status);
       if (status === 'ACCEPTED') {
+        // A booking for a later day: setting off now would tell the patient the technician is coming and lock their cancel/reschedule.
+        const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+        if (String(b.booking_date ?? '').slice(0, 10) > today) return showToast('You can start this trip on the day of the booking.', 'caution');
         const res = await Bookings.setStatus(b.id, 'ONMYWAY');
         if (res.code === 0) showToast('Trip started', 'success');
         else showToast(res.message || 'Couldn’t start the trip', 'critical');

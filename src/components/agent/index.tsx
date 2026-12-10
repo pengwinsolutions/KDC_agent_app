@@ -84,7 +84,8 @@ export function TubeChip({ color, label }: { color: string; label: string }) {
 /** Cash on collection / Paid online / nothing (spec 4.4). */
 export function PaymentChip({ booking, past = false }: { booking: Booking; past?: boolean }) {
   const cash = String(booking.payment_type).toUpperCase() === 'CASH';
-  if (cash && !past) {
+  // Only while unpaid: a cash booking paid by UPI QR (or recorded before completing failed) has nothing left to collect.
+  if (cash && !past && booking.payment_status !== 1) {
     return (
       <Span className="flex-row items-center gap-1.5 rounded-chip bg-caution-50 px-2.5 py-1">
         <Banknote className="h-[13px] w-[13px] text-caution-700" strokeWidth={2.2} />
@@ -97,7 +98,7 @@ export function PaymentChip({ booking, past = false }: { booking: Booking; past?
       <Span className="flex-row items-center gap-1.5 rounded-chip bg-vital-50 px-2.5 py-1">
         {cash ? <Banknote className="h-[13px] w-[13px] text-vital-700" strokeWidth={2.2} /> : <CreditCard className="h-[13px] w-[13px] text-vital-700" strokeWidth={2.2} />}
         <Span className="text-caption font-semibold text-vital-700">
-          {past ? (cash ? 'Cash collected' : 'Paid online') : `Paid online · ${rupee(booking.amount)}`}
+          {past ? (cash ? 'Cash collected' : 'Paid online') : `${cash ? 'Paid' : 'Paid online'} · ${rupee(booking.amount)}`}
         </Span>
       </Span>
     );
