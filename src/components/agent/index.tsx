@@ -123,7 +123,7 @@ export function openDeliveryDirections(d: Delivery, to: 'pickup' | 'drop' = d.ne
 
 async function openMaps({ lat, lng, address: addr }: { lat?: string | number | null; lng?: string | number | null; address: string }) {
   let url: string | null = null;
-  if (lat && lng) url = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
+  if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) && lat && lng) url = `https://www.google.com/maps/dir/?api=1&destination=${Number(lat)},${Number(lng)}&travelmode=driving`;
   else if (addr) url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`;
   if (!url) {
     showToast('Address unavailable for directions', 'critical');
