@@ -121,9 +121,8 @@ export async function handle(method: 'GET' | 'POST', path: string, body: any, to
   }
   if (p === 'auth/user/login') {
     const known = [AGENT_MOBILE, 'KDC-AG-0142'].includes(String(body?.username).trim().toUpperCase());
-    return known && body?.password === DEMO_PASSWORD ? ok({ token: `kdc-agent-${Date.now()}`, mustChangePassword: false }) : fail('Invalid mobile number or password');
+    return known && body?.password === DEMO_PASSWORD ? ok({ token: `kdc-agent-${Date.now()}` }) : fail('Invalid mobile number or password');
   }
-  if (p === 'auth/user/password') return body?.currentPassword === DEMO_PASSWORD ? ok(undefined, 'Password changed') : fail('Current password is incorrect');
   if (p.startsWith('cms/')) {
     const page = CMS[p.slice(4)];
     return page ? ok({ data: page }) : fail('Page not found');

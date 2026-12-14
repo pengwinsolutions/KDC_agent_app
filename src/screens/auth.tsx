@@ -12,7 +12,7 @@ import { EcgLine, Logo } from '../components/ui/Logo';
 import { isDevLaunch, useNav, useParams } from '../navigation/navigation';
 import { useSession } from '../store/session';
 import { Auth, LIVE } from '../api/endpoints';
-import { endSession, rearmLogout, restoreSession } from '../api/client';
+import { rearmLogout, restoreSession } from '../api/client';
 import { showToast } from '../store/toast';
 import { openLegal } from '../domain/legal';
 import { useAppConfig } from '../store/appConfig';
@@ -132,9 +132,7 @@ export function LoginScreen() {
     if (res.code === 0 && res.data?.token) {
       useSession.getState().setToken(res.data.token);
       rearmLogout();
-      // The password KDC+ operations gave is changed before anything else.
-      if (res.data.mustChangePassword) nav.resetTo('set-password', { current: password });
-      else nav.resetTo('home');
+      nav.resetTo('home');
     } else {
       // The server's reason: wrong ID or password, locked after too many tries, inactive account, offline.
       setError(res.message || 'Couldn’t sign in. Please try again.');
@@ -202,74 +200,6 @@ export function LoginScreen() {
             {' '}and{' '}
             <Span className="font-semibold text-ink-700 underline" accessibilityRole="link" onPress={() => openLegal('privacy')}>Privacy Policy</Span>.
           </P>
-        </Div>
-      </Div>
-    </Screen>
-  );
-}
-
-/* ====================================================== Set password */
-
-const MIN_PASSWORD = 8;
-
-/**
- * First sign-in (or after operations resets it): the temporary password is replaced before any work.
- * With `change` (from Profile) the agent swaps their own password and comes back.
- */
-export function SetPasswordScreen() {
-  const nav = useNav();
-  const params = useParams<'set-password'>();
-  const given = params?.current;
-  const change = Boolean(params?.change);
-  const [current, setCurrent] = useState(given ?? '');
-  const [next, setNext] = useState('');
-  const [again, setAgain] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const submit = async () => {
-    if (busy) return;
-    if (!current) return setError(change ? 'Enter your current password' : 'Enter the temporary password you were given');
-    if (next.length < MIN_PASSWORD) return setError(`Your new password needs at least ${MIN_PASSWORD} characters`);
-    if (next === current) return setError(change ? 'Choose a password different from your current one' : 'Choose a password different from the temporary one');
-    if (next !== again) return setError('The two new passwords don’t match');
-    setError(null);
-    setBusy(true);
-    const res = await Auth.changePassword(current, next);
-    setBusy(false);
-    if (res.code !== 0) return setError(res.message || 'Couldn’t change the password. Please try again.');
-    showToast(change ? 'Password changed' : 'Password set. Use it to sign in from now on.', 'success');
-    if (change) nav.back();
-    else nav.resetTo('home');
-  };
-
-  const signOut = () => {
-    endSession().catch(() => undefined);
-    nav.resetTo('login');
-  };
-
-  return (
-    <Screen background="bg-white" padBottom={false}>
-      <Div className="flex-1 flex-col px-6">
-        <Div className="flex-row items-center gap-2.5 pt-5">
-          <Logo variant="wordmark" width={74} />
-          <AgentMark small />
-        </Div>
-        <P className="mt-9 font-display text-[28px] font-extrabold leading-[33px] tracking-[-0.6px] text-ink-900">{change ? 'Change password' : 'Set your password'}</P>
-        <P className="mt-2.5 text-body-lg leading-[23px] text-ink-500">{change ? 'Enter your current password, then the new one.' : 'Replace the temporary password from KDC+ operations with one only you know.'}</P>
-
-        {given ? null : <LoginField label={change ? 'Current password' : 'Temporary password'} icon={Lock} value={current} onChange={(v) => { setCurrent(v); setError(null); }} placeholder={change ? 'Your password now' : 'From KDC+ operations'} secret error={Boolean(error)} autoFocus={change} />}
-        <LoginField label="New password" icon={Lock} value={next} onChange={(v) => { setNext(v); setError(null); }} placeholder={`At least ${MIN_PASSWORD} characters`} secret error={Boolean(error)} autoFocus={Boolean(given)} />
-        <LoginField label="Confirm new password" icon={Lock} value={again} onChange={(v) => { setAgain(v); setError(null); }} placeholder="Type it again" secret error={Boolean(error)} onSubmit={submit} />
-        {error && <P className="mt-2 text-caption text-critical-600" accessibilityLiveRegion="polite">{error}</P>}
-
-        <Div className="mt-6">
-          <Button onClick={submit} loading={busy}>
-            {busy ? 'Saving...' : change ? 'Change password' : 'Save and continue'}
-          </Button>
-        </Div>
-        <Div className="mt-3">
-          {change ? <Button variant="text" onClick={() => nav.back()}>Cancel</Button> : <Button variant="text" onClick={signOut}>Sign out</Button>}
         </Div>
       </Div>
     </Screen>

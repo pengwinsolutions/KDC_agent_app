@@ -11,8 +11,7 @@ const demo = {
   Auth: {
     sendOtp: (mobile: string) => api.post('auth/user/otp/send', { mobile, type: 'AGENT' }),
     verifyOtp: (mobile: string, otp: string) => api.post<{ token: string }>('auth/user/otp/verify', { mobile, otp, type: 'AGENT' }),
-    login: (username: string, password: string) => api.post<{ token: string; mustChangePassword: boolean }>('auth/user/login', { username, password }),
-    changePassword: (currentPassword: string, newPassword: string) => api.post('auth/user/password', { currentPassword, newPassword }),
+    login: (username: string, password: string) => api.post<{ token: string }>('auth/user/login', { username, password }),
   },
   Profile: {
     get: () => api.get<AgentProfile>('secure/profile'),

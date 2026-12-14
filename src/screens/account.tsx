@@ -6,7 +6,7 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { Btn, Div, P, Span, TextField } from '../components/primitives/index';
 import {
   Bell, CalendarDays, CircleAlert, ClipboardCheck, CreditCard, FileText, FlaskConical,
-  Headphones, History, Inbox, LifeBuoy, Lock, LogOut, Megaphone, Package, Phone, Plus, Receipt, RefreshCw, Send, ShieldCheck, TestTubes, Trash2, Wallet, X,
+  Headphones, History, Inbox, LifeBuoy, LogOut, Megaphone, Package, Phone, Plus, Receipt, RefreshCw, Send, ShieldCheck, TestTubes, Trash2, Wallet, X,
 } from '../components/primitives/icons';
 import { Screen } from '../components/ui/Screen';
 import { ScreenHeader } from '../components/ui/Nav';
@@ -206,10 +206,10 @@ export function ProfileScreen() {
           <ListRow
             icon={<Phone className="h-[18px] w-[18px]" strokeWidth={2.1} />}
             title={me?.mobile ? `Username: +91 ${me.mobile}` : 'Username'}
-            subtitle="Your name and number are set by KDC+ operations. Tap to ask for a change."
+            subtitle="Your name, number and password are set by KDC+ operations. Tap to ask for a change."
             onClick={() => nav.navigate('help')}
+            last
           />
-          <ListRow icon={<Lock className="h-[18px] w-[18px]" strokeWidth={2.1} />} title="Change password" subtitle="Use it with your mobile number to sign in" onClick={() => nav.navigate('set-password', { params: { change: true } })} last />
         </Group>
 
         <Group>
