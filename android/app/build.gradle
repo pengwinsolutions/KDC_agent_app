@@ -66,6 +66,14 @@ react {
  */
 def enableProguardInReleaseBuilds = false
 
+// Version comes from package.json; versionCode = major*10000 + minor*100 + patch unless -PKDC_VERSION_CODE=<n> is given.
+def kdcPackageVersion = new groovy.json.JsonSlurper().parse(file("../../package.json")).version
+def kdcVersionCode = project.hasProperty("KDC_VERSION_CODE") ? project.property("KDC_VERSION_CODE").toString().toInteger() : kdcPackageVersion.tokenize("-")[0].tokenize(".").collect { it.toInteger() }.inject(0) { acc, n -> acc * 100 + n }
+
+// Release signing: put these in ~/.gradle/gradle.properties (never in the repo). See docs/development.md.
+def kdcUploadKeyProps = ["KDC_UPLOAD_STORE_FILE", "KDC_UPLOAD_STORE_PASSWORD", "KDC_UPLOAD_KEY_ALIAS", "KDC_UPLOAD_KEY_PASSWORD"]
+def kdcHasUploadKey = kdcUploadKeyProps.every { project.hasProperty(it) }
+
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
  *
@@ -89,8 +97,8 @@ android {
         applicationId "com.kdcplus.agent"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode kdcVersionCode
+        versionName kdcPackageVersion
     }
     signingConfigs {
         debug {
@@ -99,15 +107,26 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (kdcHasUploadKey) {
+            release {
+                storeFile file(project.property("KDC_UPLOAD_STORE_FILE"))
+                storePassword project.property("KDC_UPLOAD_STORE_PASSWORD")
+                keyAlias project.property("KDC_UPLOAD_KEY_ALIAS")
+                keyPassword project.property("KDC_UPLOAD_KEY_PASSWORD")
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            if (kdcHasUploadKey) {
+                signingConfig signingConfigs.release
+            } else {
+                logger.warn("KDC: KDC_UPLOAD_* gradle properties not set - release builds are signed with the DEBUG key and cannot be published.")
+                signingConfig signingConfigs.debug
+            }
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }

@@ -11,7 +11,7 @@ import { CollectPaymentScreen } from '../screens/payment';
 import { BookingDetailsScreen } from '../screens/details';
 import { DeliveryDetailsScreen } from '../screens/deliveries';
 import * as Account from '../screens/account';
-import { setSessionExpiredHandler } from '../api/client';
+import { setPasswordChangeHandler, setSessionExpiredHandler } from '../api/client';
 import { flushPendingPush, pausePush, startPush } from '../notifications/push';
 import { useSession } from '../store/session';
 import { useAppConfig } from '../store/appConfig';
@@ -25,6 +25,7 @@ export const SCREENS: { name: RouteName; component: React.ComponentType<any>; ti
   { name: 'splash', component: Auth.SplashScreen, title: 'Splash' },
   { name: 'login', component: Auth.LoginScreen, title: 'Agent Login' },
   { name: 'otp', component: Auth.OtpScreen, title: 'OTP Verification' },
+  { name: 'set-password', component: Auth.SetPasswordScreen, title: 'Set Your Password' },
   { name: 'home', component: HomeScreen, title: 'Active Bookings' },
   { name: 'test-details', component: TestDetailsScreen, title: 'Test Details' },
   { name: 'sample', component: SampleScreen, title: 'Sample Collection' },
@@ -43,7 +44,17 @@ export const SCREENS: { name: RouteName; component: React.ComponentType<any>; ti
 /** Development only: `kdcagent://s/<screen>?bookingId=…` opens a screen for QA. */
 function useDevDeepLink() {
   useEffect(() => {
-    if (!__DEV__) return;
+    if (!__DEV__) {
+      // Release: `kdcagent://home|collections|deliveries` opens that work tab, only when signed in and past sign-in.
+      const openRelease = (url: string | null) => {
+        const tab = url?.match(/^kdcagent:\/\/(home|collections|deliveries)\/?$/)?.[1];
+        const current = navigationRef.isReady() ? navigationRef.getCurrentRoute()?.name : undefined;
+        if (!tab || !useSession.getState().token || !current || ['splash', 'login', 'otp', 'set-password'].includes(current)) return;
+        resetRoot('home', tab === 'home' ? undefined : { tab });
+      };
+      const sub = Linking.addEventListener('url', (e) => openRelease(e.url));
+      return () => sub.remove();
+    }
     const open = (url: string | null) => {
       const m = url?.match(/:\/\/s\/([\w-]+)(?:\?(.*))?/);
       if (!m || !navigationRef.isReady()) return;
@@ -84,6 +95,9 @@ export function RootNavigator() {
     setSessionExpiredHandler(() => {
       showToast('Your session has expired. Please log in again.', 'critical');
       resetRoot('login');
+    });
+    setPasswordChangeHandler(() => {
+      if (navigationRef.isReady() && navigationRef.getCurrentRoute()?.name !== 'set-password') resetRoot('set-password');
     });
     return stopConnectivity;
   }, []);

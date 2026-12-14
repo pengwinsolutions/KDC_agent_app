@@ -172,6 +172,15 @@ export const Auth = {
     await adoptSession(r.data);
     return { code: 0, message: r.message, data: { token: r.data.accessToken } };
   },
+  /** Agent ID (or mobile) and the password KDC+ operations gave; mustChangePassword: still the temporary one. */
+  async login(username: string, password: string): Promise<Envelope<{ token: string; mustChangePassword: boolean }>> {
+    const r = await liveRequest<{ accessToken: string; refreshToken: string; passwordChangeRequired?: boolean }>('POST', 'auth/agent/login', { username: username.trim(), password }, { auth: false });
+    if (r.code !== 0 || !r.data) return r as unknown as Envelope<{ token: string; mustChangePassword: boolean }>;
+    await adoptSession(r.data);
+    return { code: 0, message: r.message, data: { token: r.data.accessToken, mustChangePassword: Boolean(r.data.passwordChangeRequired) } };
+  },
+  /** Other devices are signed out; this one stays signed in. */
+  changePassword: (currentPassword: string, newPassword: string): Promise<Envelope> => liveRequest('POST', 'auth/password/change', { currentPassword, newPassword }),
 };
 
 /* ---------------------------------------------------------------- Profile */

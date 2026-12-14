@@ -1,6 +1,6 @@
 {
   "name": "com.kdcplus.agent",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "private": true,
   "scripts": {
     "android": "sh scripts/adb-reverse.sh && react-native run-android",

@@ -42,6 +42,12 @@ export const NO_INTERNET = 'You’re offline. Check your Wi‑Fi or mobile data 
 
 let logoutArmed = true;
 let onSessionExpired: (() => void) | null = null;
+let onPasswordChange: (() => void) | null = null;
+
+/** Called once by the app shell: the server wants the temporary password changed before anything else. */
+export function setPasswordChangeHandler(fn: () => void) {
+  onPasswordChange = fn;
+}
 
 /** Called once by the app shell: what to do when the server revokes the session. */
 export function setSessionExpiredHandler(fn: () => void) {
@@ -87,6 +93,7 @@ interface BackendEnvelope<T> {
   message?: string;
   data?: T;
   errors?: Record<string, string[]> | null;
+  errorCode?: string;
 }
 
 const UPLOAD_TIMEOUT_MS = 60_000;
@@ -203,6 +210,7 @@ export async function liveRequest<T = any>(method: Method, path: string, body?: 
     // whatever the status says. Never a parse error, and never an empty "success".
     if (!res.json) return { code: 1, message: UNAVAILABLE, status: res.status };
     if (res.status >= 200 && res.status < 300) return { code: 0, message: res.json.message, data: res.json.data as T };
+    if (res.status === 403 && res.json.errorCode === 'PASSWORD_CHANGE_REQUIRED') onPasswordChange?.();
     // 429: the server's words say how long to wait (e.g. "Please wait 20 seconds before requesting another code.").
     const message =
       res.status === 403 ? (res.json.message ?? 'You can’t do this.') : res.status === 429 ? (res.json.message || 'Too many attempts. Please wait a moment and try again.') : res.status >= 500 ? ((res.status === 503 && res.json.message) || UNAVAILABLE) : (firstFieldError(res.json.errors) ?? res.json.message ?? UNAVAILABLE);

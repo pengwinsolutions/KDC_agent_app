@@ -6,6 +6,8 @@ import type { AgentNotification, AgentProfile, Booking, Delivery, LabSample, Pla
 
 export const AGENT_MOBILE = '9876543210';
 export const DEMO_OTP = '1234';
+/** Demo builds: the agent's password (live: the one KDC+ operations gives). */
+export const DEMO_PASSWORD = 'Agent-2026';
 
 export const profile: AgentProfile = {
   name: 'Ravi Kumar',

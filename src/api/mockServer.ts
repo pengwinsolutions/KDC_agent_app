@@ -7,7 +7,7 @@ import { createMMKV } from 'react-native-mmkv';
 import type { AgentNotification, Booking, Delivery, Envelope, FailureReason, TicketDetail, TicketMessage } from '../domain/types';
 import { canMoveTo, cashDuePending, normaliseStatus } from '../domain/rules';
 import {
-  AGENT_MOBILE, CMS, DEMO_DELIVERY_CODE, DEMO_OTP, profile, seedBookings, seedDeliveries, seedNotifications, seedPastBookings, seedPastDeliveries, stampOffset,
+  AGENT_MOBILE, CMS, DEMO_DELIVERY_CODE, DEMO_OTP, DEMO_PASSWORD, profile, seedBookings, seedDeliveries, seedNotifications, seedPastBookings, seedPastDeliveries, stampOffset,
 } from '../mock-data/seed';
 
 const store = createMMKV({ id: 'kdc-agent-mockdb' });
@@ -119,6 +119,11 @@ export async function handle(method: 'GET' | 'POST', path: string, body: any, to
     if (String(body?.mobile) !== AGENT_MOBILE) return fail('Agent not registered');
     return String(body?.otp) === DEMO_OTP ? ok({ token: `kdc-agent-${Date.now()}` }) : fail('Invalid Otp.');
   }
+  if (p === 'auth/user/login') {
+    const known = [AGENT_MOBILE, 'KDC-AG-0142'].includes(String(body?.username).trim().toUpperCase());
+    return known && body?.password === DEMO_PASSWORD ? ok({ token: `kdc-agent-${Date.now()}`, mustChangePassword: false }) : fail('Invalid mobile number or password');
+  }
+  if (p === 'auth/user/password') return body?.currentPassword === DEMO_PASSWORD ? ok(undefined, 'Password changed') : fail('Current password is incorrect');
   if (p.startsWith('cms/')) {
     const page = CMS[p.slice(4)];
     return page ? ok({ data: page }) : fail('Page not found');

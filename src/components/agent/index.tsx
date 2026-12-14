@@ -1,7 +1,7 @@
 /** Agent-specific building blocks, drawn with the KDC+ design system. */
 import { dialable } from '../../utils/dialable';
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated as RNAnimated, Linking, Modal as RNModal, useWindowDimensions, View } from 'react-native';
+import { Animated as RNAnimated, Linking, Modal as RNModal, Platform, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { Btn, Div, P, Span } from '../primitives/index';
 import {
@@ -121,16 +121,24 @@ export function openDeliveryDirections(d: Delivery, to: 'pickup' | 'drop' = d.ne
   return openMaps({ lat: d.drop.lat, lng: d.drop.lng, address: dropLine(d) });
 }
 
-async function openMaps({ lat, lng, address: addr }: { lat?: string | number | null; lng?: string | number | null; address: string }) {
-  let url: string | null = null;
-  if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) && lat && lng) url = `https://www.google.com/maps/dir/?api=1&destination=${Number(lat)},${Number(lng)}&travelmode=driving`;
-  else if (addr) url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`;
-  if (!url) {
+/** Directions URLs: the Google Maps app on iPhone when installed, else the universal link (opens the Maps app on Android). */
+export function mapsUrls({ lat, lng, address: addr }: { lat?: string | number | null; lng?: string | number | null; address: string }) {
+  const pinned = lat != null && lng != null && lat !== '' && lng !== '' && Number.isFinite(Number(lat)) && Number.isFinite(Number(lng));
+  const dest = pinned ? `${Number(lat)},${Number(lng)}` : addr.trim();
+  if (!dest) return null;
+  const q = encodeURIComponent(dest);
+  return { app: `comgooglemaps://?daddr=${q}&directionsmode=driving`, web: `https://www.google.com/maps/dir/?api=1&destination=${q}&travelmode=driving` };
+}
+
+async function openMaps(target: { lat?: string | number | null; lng?: string | number | null; address: string }) {
+  const urls = mapsUrls(target);
+  if (!urls) {
     showToast('Address unavailable for directions', 'critical');
     return;
   }
   try {
-    await Linking.openURL(url);
+    if (Platform.OS === 'ios' && (await Linking.canOpenURL(urls.app).catch(() => false))) await Linking.openURL(urls.app);
+    else await Linking.openURL(urls.web);
   } catch {
     showToast('Couldn’t open Maps', 'critical');
   }

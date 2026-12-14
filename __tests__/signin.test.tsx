@@ -1,4 +1,4 @@
-/** Sign-in: the mobile field (10 digits, pasted +91 numbers, inline errors) and the OTP screen's messages (demo backend). */
+/** Sign-in: the mobile field helpers, the agent ID + password login and the OTP screen's messages (demo backend). */
 import React from 'react';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import { NavigationContainer } from '@react-navigation/native';
@@ -8,6 +8,7 @@ import { OtpInput } from '../src/components/ui/Inputs';
 import { Button } from '../src/components/ui/Button';
 import { mobileInput, mobileProblem } from '../src/utils/mobileInput';
 import { useSession } from '../src/store/session';
+import { DEMO_PASSWORD } from '../src/mock-data/seed';
 
 jest.setTimeout(20000);
 
@@ -66,31 +67,41 @@ function texts(tree: ReactTestRenderer.ReactTestRenderer): string {
   return out.join(' ').replace(/\s+/g, ' ');
 }
 
-const field = (tree: ReactTestRenderer.ReactTestRenderer) => tree.root.findAll((n) => n.props.placeholder === '10-digit mobile' && typeof n.props.onChangeText === 'function')[0];
+const field = (tree: ReactTestRenderer.ReactTestRenderer, label: string) => tree.root.findAll((n) => n.props.accessibilityLabel === label && typeof n.props.onChangeText === 'function')[0];
+const press = async (tree: ReactTestRenderer.ReactTestRenderer, text: string) => {
+  const [button] = tree.root.findAll((n) => n.type === Button && n.props.children === text);
+  await act(async () => {
+    button.props.onClick();
+    await new Promise<void>((r) => setTimeout(r, 800));
+  });
+};
 
-describe('login screen', () => {
-  it('validates inline, refuses an 11th digit, and takes a pasted +91 number', async () => {
+describe('login screen (mobile number and password)', () => {
+  it('asks for both, shows the server’s words for a wrong password and clears it', async () => {
+    useSession.setState({ token: null });
     const tree = await mount('login');
-    await act(async () => field(tree).props.onChangeText('5'));
-    expect(texts(tree)).toContain('Indian mobile numbers start with 6, 7, 8 or 9');
-    await act(async () => field(tree).props.onChangeText('98765432101'));
-    expect(field(tree).props.value).toBe('9876543210');
-    expect(texts(tree)).not.toContain('start with 6');
-    await act(async () => field(tree).props.onChangeText('+91 98490 42187'));
-    expect(field(tree).props.value).toBe('9849042187');
-    expect(field(tree).props.maxLength).toBeGreaterThan(10);
+    await press(tree, 'Sign in');
+    expect(texts(tree)).toContain('Enter your 10-digit mobile number');
+    await act(async () => field(tree, 'Mobile number').props.onChangeText('+91 98765 43210'));
+    expect(field(tree, 'Mobile number').props.value).toBe('9876543210');
+    await press(tree, 'Sign in');
+    expect(texts(tree)).toContain('Enter your password');
+    expect(tree.root.findAll((n) => n.props.accessibilityLabel === 'Password' && n.props.secureTextEntry === true).length).toBeGreaterThan(0);
+    await act(async () => field(tree, 'Password').props.onChangeText('wrong-one'));
+    await press(tree, 'Sign in');
+    expect(texts(tree)).toContain('Invalid mobile number or password');
+    expect(field(tree, 'Password').props.value).toBe('');
+    expect(useSession.getState().token).toBeNull();
     act(() => tree.unmount());
   });
 
-  it('an unregistered number is told to contact KDC+ operations', async () => {
+  it('signs in with the mobile number and the right password', async () => {
+    useSession.setState({ token: null });
     const tree = await mount('login');
-    await act(async () => field(tree).props.onChangeText('9000000001'));
-    const [request] = tree.root.findAll((n) => n.type === Button && n.props.children === 'Request OTP');
-    await act(async () => {
-      request.props.onClick();
-      await new Promise<void>((r) => setTimeout(r, 800));
-    });
-    expect(texts(tree)).toContain('isn’t registered as a KDC+ field agent. Contact KDC+ operations');
+    await act(async () => field(tree, 'Mobile number').props.onChangeText('9876543210'));
+    await act(async () => field(tree, 'Password').props.onChangeText(DEMO_PASSWORD));
+    await press(tree, 'Sign in');
+    expect(useSession.getState().token).toMatch(/^kdc-agent-/);
     act(() => tree.unmount());
   });
 });

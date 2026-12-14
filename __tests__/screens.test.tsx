@@ -28,8 +28,8 @@ beforeAll(() => {
   useSession.setState({ token: 'test-token' });
 });
 
-it('registers the 16 screens (spec’s 14 minus the removed wallet, plus delivery details and support requests)', () => {
-  expect(SCREENS).toHaveLength(16);
+it('registers the 17 screens (spec’s 14 minus the removed wallet, plus delivery details, support requests and set password)', () => {
+  expect(SCREENS).toHaveLength(17);
 });
 
 async function mount(name: string, params?: object, ms = 900) {

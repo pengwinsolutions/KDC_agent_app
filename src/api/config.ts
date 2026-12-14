@@ -19,6 +19,7 @@ export const secureRemote = (url?: string): url is string =>
 
 export const API_CONFIG = {
   useMock: false,
-  baseUrl: secureRemote(BUILD_API) ? BUILD_API! : PRODUCTION_API,
+  // Debug builds only: KDC_API_URL=http://localhost:4000/api/v1 (over adb reverse) uses a local backend for device testing.
+  baseUrl: __DEV__ && /^http:\/\/localhost:\d+\/api\/v1$/.test(BUILD_API ?? '') ? BUILD_API! : secureRemote(BUILD_API) ? BUILD_API! : PRODUCTION_API,
   timeoutMs: 20_000,
 };

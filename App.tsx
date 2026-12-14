@@ -6,6 +6,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { ToastHost } from './src/components/ui/ToastHost';
 import { DeviceFrame } from './src/components/ui/DeviceFrame';
+import { ErrorBoundary } from './src/components/ui/ErrorBoundary';
+import { AppGate } from './src/components/ui/AppGate';
 import { HeadsUpBanner, OfflineOverlay } from './src/components/agent';
 
 // Raised by NativeWind's interop touching a deprecated React Native export.
@@ -22,7 +24,11 @@ export default function App() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <DeviceFrame>
-          <RootNavigator />
+          <ErrorBoundary>
+            <AppGate>
+              <RootNavigator />
+            </AppGate>
+          </ErrorBoundary>
           <HeadsUpBanner />
           <ToastHost />
           <OfflineOverlay />

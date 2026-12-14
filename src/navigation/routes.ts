@@ -8,6 +8,8 @@ export interface RouteParams {
   login: undefined;
   /** resendIn: seconds until a new code can be asked for (the server's wait). */
   otp: { mobile: string; resendIn?: number; codeLength?: number };
+  /** First sign-in with the password KDC+ gave (current: what was just typed; absent after a restart). */
+  'set-password': { current?: string; change?: boolean } | undefined;
   home: { tab?: WorkTab } | undefined;
   'test-details': { bookingId: string; justCollectedKey?: string };
   sample: { bookingId: string; patientKey: string };

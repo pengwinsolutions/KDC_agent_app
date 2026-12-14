@@ -6,7 +6,7 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { Btn, Div, P, Span, TextField } from '../components/primitives/index';
 import {
   Bell, CalendarDays, CircleAlert, ClipboardCheck, CreditCard, FileText, FlaskConical,
-  Headphones, History, Inbox, LifeBuoy, LogOut, Megaphone, Package, Phone, Plus, Receipt, RefreshCw, Send, ShieldCheck, TestTubes, Trash2, Wallet, X,
+  Headphones, History, Inbox, LifeBuoy, Lock, LogOut, Megaphone, Package, Phone, Plus, Receipt, RefreshCw, Send, ShieldCheck, TestTubes, Trash2, Wallet, X,
 } from '../components/primitives/icons';
 import { Screen } from '../components/ui/Screen';
 import { ScreenHeader } from '../components/ui/Nav';
@@ -204,6 +204,16 @@ export function ProfileScreen() {
 
         <Group>
           <ListRow
+            icon={<Phone className="h-[18px] w-[18px]" strokeWidth={2.1} />}
+            title={me?.mobile ? `Username: +91 ${me.mobile}` : 'Username'}
+            subtitle="Your name and number are set by KDC+ operations. Tap to ask for a change."
+            onClick={() => nav.navigate('help')}
+          />
+          <ListRow icon={<Lock className="h-[18px] w-[18px]" strokeWidth={2.1} />} title="Change password" subtitle="Use it with your mobile number to sign in" onClick={() => nav.navigate('set-password', { params: { change: true } })} last />
+        </Group>
+
+        <Group>
+          <ListRow
             icon={<History className="h-[18px] w-[18px]" strokeWidth={2.1} />}
             title="History"
             subtitle={me?.services?.includes('medicine_delivery') ? (me.services.includes('sample_collection') ? 'Past bookings and deliveries' : 'Past deliveries') : LIVE ? 'Completed and cancelled bookings' : 'Completed and rejected bookings'}
@@ -279,7 +289,10 @@ const SKILLS: Record<AgentService, { label: string; Icon: typeof Package }> = {
 
 export function HistoryScreen() {
   const { data: me } = useFocusFetch(() => Profile.get());
-  const { tab, setTab, both } = useWorkTab(me, useParams<'history'>()?.tab);
+  // Past collections stay reachable after operations take the collection skill away; agents who
+  // don't collect (now) open on deliveries.
+  const asked = useParams<'history'>()?.tab ?? (me?.services && !me.services.includes('sample_collection') ? 'deliveries' : undefined);
+  const { tab, setTab, both } = useWorkTab(me, asked, 0, 1);
   return (
     <>
       {tab === 'deliveries' ? <PastDeliveries both={both} onTab={setTab} /> : <PastBookings both={both} onTab={setTab} />}

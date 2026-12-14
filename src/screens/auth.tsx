@@ -1,6 +1,7 @@
-/** Splash, Login and OTP (spec 4.1–4.3). */
+/** Splash, Login (agent ID and password), first-time password and OTP (spec 4.1–4.3). */
 import React, { useEffect, useRef, useState } from 'react';
 import { MOBILE_FIELD_MAX, mobileInput, mobileProblem } from '../utils/mobileInput';
+import { Linking } from 'react-native';
 import { Btn, Div, P, Span, TextField } from '../components/primitives/index';
 import { FlaskConical, Info, Lock, Phone, ShieldCheck } from '../components/primitives/icons';
 import { Screen, DEVICE, solidBarInset } from '../components/ui/Screen';
@@ -11,11 +12,11 @@ import { EcgLine, Logo } from '../components/ui/Logo';
 import { isDevLaunch, useNav, useParams } from '../navigation/navigation';
 import { useSession } from '../store/session';
 import { Auth, LIVE } from '../api/endpoints';
-import { rearmLogout, restoreSession } from '../api/client';
+import { endSession, rearmLogout, restoreSession } from '../api/client';
 import { showToast } from '../store/toast';
 import { openLegal } from '../domain/legal';
 import { useAppConfig } from '../store/appConfig';
-import { AGENT_MOBILE, DEMO_OTP } from '../mock-data/seed';
+import { AGENT_MOBILE, DEMO_PASSWORD } from '../mock-data/seed';
 
 /** "For field agents" — the mark that separates this build from the other KDC+ apps. */
 export function AgentMark({ small = false }: { small?: boolean }) {
@@ -76,24 +77,69 @@ export function SplashScreen() {
 
 /* ============================================================= Login */
 
+/** A labelled box with an icon; `secret`: a password with Show/Hide. */
+function LoginField({ label, icon: Icon, value, onChange, placeholder, secret, error, onSubmit, autoFocus, mobile }: { label: string; icon: React.ComponentType<any>; value: string; onChange: (v: string) => void; placeholder: string; secret?: boolean; error?: boolean; onSubmit?: () => void; autoFocus?: boolean; mobile?: boolean }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <Div className="mt-5">
+      <P className="text-body-sm font-semibold text-ink-600">{label}</P>
+      <Div className={`mt-2 flex-row h-[56px] items-center rounded-ctl bg-white px-4 ring-[1.5px] ring-inset ${error ? 'ring-critical-600' : 'ring-ink-200'}`}>
+        <Icon className="mr-3 h-[17px] w-[17px] text-ink-400" strokeWidth={2.2} />
+        {mobile ? <Span className="mr-3 shrink-0 border-r border-ink-200 pr-3 font-display text-[16px] font-bold text-ink-900">+91</Span> : null}
+        <TextField
+          {...(mobile ? { inputMode: 'numeric', keyboardType: 'number-pad', maxLength: MOBILE_FIELD_MAX } : {})}
+          type={secret && !shown ? 'password' : 'text'}
+          value={value}
+          placeholder={placeholder}
+          accessibilityLabel={label}
+          autoCapitalize="none"
+          autoCorrect={false}
+          autoComplete={secret ? 'password' : 'username'}
+          textContentType={secret ? 'password' : 'username'}
+          autoFocus={autoFocus}
+          returnKeyType={onSubmit ? 'go' : 'next'}
+          onChangeText={onChange}
+          onSubmitEditing={onSubmit}
+          className="h-full min-w-0 flex-1 bg-transparent text-[17px] font-semibold text-ink-900 placeholder:text-ink-300"
+        />
+        {secret ? (
+          <Span className="ml-2 px-1 py-2 text-body-sm font-bold text-brand-600" accessibilityRole="button" onPress={() => setShown((x) => !x)}>
+            {shown ? 'Hide' : 'Show'}
+          </Span>
+        ) : null}
+      </Div>
+    </Div>
+  );
+}
+
 export function LoginScreen() {
   const nav = useNav();
   const [mobile, setMobile] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const support = useAppConfig((c) => c.supportPhone);
 
   const submit = async () => {
-    if (sending) return;
-    const m = mobile.replace(/\D/g, '');
-    const problem = mobileProblem(m);
+    if (busy) return;
+    const problem = mobileProblem(mobile);
     if (problem) return setError(problem);
+    if (!password) return setError('Enter your password');
     setError(null);
-    setSending(true);
-    const res = await Auth.sendOtp(m);
-    setSending(false);
-    if (res.code === 0) nav.navigate('otp', { params: { mobile: m, resendIn: resendSeconds(res.data), codeLength: codeLengthOf(res.data) } });
-    // The server's reason: not registered (404), inactive or blocked (403), wait before resending (429), offline or server down.
-    else setError(res.message || 'Couldn’t send the code. Please try again.');
+    setBusy(true);
+    const res = await Auth.login(mobile, password);
+    setBusy(false);
+    if (res.code === 0 && res.data?.token) {
+      useSession.getState().setToken(res.data.token);
+      rearmLogout();
+      // The password KDC+ operations gave is changed before anything else.
+      if (res.data.mustChangePassword) nav.resetTo('set-password', { current: password });
+      else nav.resetTo('home');
+    } else {
+      // The server's reason: wrong ID or password, locked after too many tries, inactive account, offline.
+      setError(res.message || 'Couldn’t sign in. Please try again.');
+      setPassword('');
+    }
   };
 
   return (
@@ -105,39 +151,15 @@ export function LoginScreen() {
         </Div>
 
         <P className="mt-9 font-display text-[30px] font-extrabold leading-[35px] tracking-[-0.7px] text-ink-900">Agent Login</P>
-        <P className="mt-2.5 text-body-lg leading-[23px] text-ink-500">
-          Sign in with the mobile number KDC+ operations registered for you.
-        </P>
+        <P className="mt-2.5 text-body-lg leading-[23px] text-ink-500">Sign in with your registered mobile number and the password KDC+ operations gave you.</P>
 
-        <Div className="mt-7">
-          <P className="text-body-sm font-semibold text-ink-600">Mobile number</P>
-          <Div
-            className={`mt-2 flex-row h-[56px] items-center rounded-ctl bg-white px-4 ring-[1.5px] ring-inset ${error ? 'ring-critical-600' : 'ring-brand-600'}`}
-          >
-            <Phone className="mr-3 h-[17px] w-[17px] text-ink-400" strokeWidth={2.2} />
-            <Span className="mr-3 shrink-0 border-r border-ink-200 pr-3 font-display text-[16px] font-bold text-ink-900">+91</Span>
-            <TextField
-              inputMode="numeric"
-              keyboardType="number-pad"
-              maxLength={MOBILE_FIELD_MAX}
-              value={mobile}
-              placeholder="10-digit mobile"
-              onChangeText={(v: string) => {
-                const next = mobileInput(v);
-                setMobile(next);
-                // Inline: a wrong first digit is wrong however the number goes on; length is checked on submit.
-                setError(next && !/^[6-9]/.test(next) ? mobileProblem(next) : null);
-              }}
-              onSubmitEditing={submit}
-              className="h-full min-w-0 flex-1 bg-transparent font-display text-[18px] font-bold tracking-[0.4px] text-ink-900 placeholder:text-ink-300"
-            />
-          </Div>
-          {error && <P className="mt-1.5 text-caption text-critical-600">{error}</P>}
-        </Div>
+        <LoginField label="Mobile number" icon={Phone} mobile value={mobile} onChange={(v) => { setMobile(mobileInput(v)); setError(null); }} placeholder="10-digit mobile" error={Boolean(error)} />
+        <LoginField label="Password" icon={Lock} value={password} onChange={(v) => { setPassword(v); setError(null); }} placeholder="Your password" secret error={Boolean(error)} onSubmit={submit} />
+        {error && <P className="mt-2 text-caption text-critical-600" accessibilityLiveRegion="polite">{error}</P>}
 
         <Div className="mt-6">
-          <Button onClick={submit} loading={sending}>
-            {sending ? 'Sending OTP...' : 'Request OTP'}
+          <Button onClick={submit} loading={busy}>
+            {busy ? 'Signing in...' : 'Sign in'}
           </Button>
         </Div>
 
@@ -145,9 +167,12 @@ export function LoginScreen() {
           <Div className="flex-row items-start gap-3">
             <Info className="mt-[1px] h-[16px] w-[16px] shrink-0 text-ink-500" strokeWidth={2.1} />
             <Div className="min-w-0 flex-1">
-              <P className="text-body-sm font-bold text-ink-900">New field agent?</P>
+              <P className="text-body-sm font-bold text-ink-900">Forgot your password or new here?</P>
               <P className="mt-0.5 text-body-sm leading-[19px] text-ink-600">
-                Agents can’t sign up here. KDC+ operations registers you after onboarding and KYC.
+                KDC+ operations registers agents and resets passwords{support ? ': call ' : '.'}
+                {support ? (
+                  <Span className="font-semibold text-brand-600" accessibilityRole="link" onPress={() => Linking.openURL(`tel:${support}`)}>{support}</Span>
+                ) : null}
               </P>
             </Div>
           </Div>
@@ -156,7 +181,7 @@ export function LoginScreen() {
         {/* Demo builds only: the mock backend's registered agent. */}
         {!LIVE ? (
           <P className="mt-4 text-center text-caption text-ink-400">
-            Demo account: {AGENT_MOBILE.replace(/(\d{5})(\d{5})/, '$1 $2')} · OTP {DEMO_OTP}
+            Demo account: {AGENT_MOBILE.replace(/(\d{5})(\d{5})/, '$1 $2')} · {DEMO_PASSWORD}
           </P>
         ) : null}
 
@@ -183,15 +208,77 @@ export function LoginScreen() {
   );
 }
 
+/* ====================================================== Set password */
+
+const MIN_PASSWORD = 8;
+
+/**
+ * First sign-in (or after operations resets it): the temporary password is replaced before any work.
+ * With `change` (from Profile) the agent swaps their own password and comes back.
+ */
+export function SetPasswordScreen() {
+  const nav = useNav();
+  const params = useParams<'set-password'>();
+  const given = params?.current;
+  const change = Boolean(params?.change);
+  const [current, setCurrent] = useState(given ?? '');
+  const [next, setNext] = useState('');
+  const [again, setAgain] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (busy) return;
+    if (!current) return setError(change ? 'Enter your current password' : 'Enter the temporary password you were given');
+    if (next.length < MIN_PASSWORD) return setError(`Your new password needs at least ${MIN_PASSWORD} characters`);
+    if (next === current) return setError(change ? 'Choose a password different from your current one' : 'Choose a password different from the temporary one');
+    if (next !== again) return setError('The two new passwords don’t match');
+    setError(null);
+    setBusy(true);
+    const res = await Auth.changePassword(current, next);
+    setBusy(false);
+    if (res.code !== 0) return setError(res.message || 'Couldn’t change the password. Please try again.');
+    showToast(change ? 'Password changed' : 'Password set. Use it to sign in from now on.', 'success');
+    if (change) nav.back();
+    else nav.resetTo('home');
+  };
+
+  const signOut = () => {
+    endSession().catch(() => undefined);
+    nav.resetTo('login');
+  };
+
+  return (
+    <Screen background="bg-white" padBottom={false}>
+      <Div className="flex-1 flex-col px-6">
+        <Div className="flex-row items-center gap-2.5 pt-5">
+          <Logo variant="wordmark" width={74} />
+          <AgentMark small />
+        </Div>
+        <P className="mt-9 font-display text-[28px] font-extrabold leading-[33px] tracking-[-0.6px] text-ink-900">{change ? 'Change password' : 'Set your password'}</P>
+        <P className="mt-2.5 text-body-lg leading-[23px] text-ink-500">{change ? 'Enter your current password, then the new one.' : 'Replace the temporary password from KDC+ operations with one only you know.'}</P>
+
+        {given ? null : <LoginField label={change ? 'Current password' : 'Temporary password'} icon={Lock} value={current} onChange={(v) => { setCurrent(v); setError(null); }} placeholder={change ? 'Your password now' : 'From KDC+ operations'} secret error={Boolean(error)} autoFocus={change} />}
+        <LoginField label="New password" icon={Lock} value={next} onChange={(v) => { setNext(v); setError(null); }} placeholder={`At least ${MIN_PASSWORD} characters`} secret error={Boolean(error)} autoFocus={Boolean(given)} />
+        <LoginField label="Confirm new password" icon={Lock} value={again} onChange={(v) => { setAgain(v); setError(null); }} placeholder="Type it again" secret error={Boolean(error)} onSubmit={submit} />
+        {error && <P className="mt-2 text-caption text-critical-600" accessibilityLiveRegion="polite">{error}</P>}
+
+        <Div className="mt-6">
+          <Button onClick={submit} loading={busy}>
+            {busy ? 'Saving...' : change ? 'Change password' : 'Save and continue'}
+          </Button>
+        </Div>
+        <Div className="mt-3">
+          {change ? <Button variant="text" onClick={() => nav.back()}>Cancel</Button> : <Button variant="text" onClick={signOut}>Sign out</Button>}
+        </Div>
+      </Div>
+    </Screen>
+  );
+}
+
 /* =============================================================== OTP */
 
 const RESEND_SECONDS = 30;
-/** The code's length the server sent with it (4–8 digits), if any. */
-function codeLengthOf(data: unknown): number | undefined {
-  const n = Number((data as { codeLength?: unknown } | undefined)?.codeLength);
-  return Number.isInteger(n) && n >= 4 && n <= 8 ? n : undefined;
-}
-
 /** How long until a new code can be asked for: the server's wait (live), else 30 seconds. */
 function resendSeconds(data: unknown): number {
   const n = Number((data as { resendAfterSeconds?: unknown } | undefined)?.resendAfterSeconds);
