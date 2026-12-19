@@ -11,7 +11,7 @@ export const DEMO_PASSWORD = 'Agent-2026';
 
 export const profile: AgentProfile = {
   name: 'Ravi Kumar',
-  email: 'ravi.kumar@kdcplus.in',
+  email: 'ravi.kumar@kdcplus.com',
   mobile: AGENT_MOBILE,
   agent_code: 'KDC-AG-0142',
   city: 'Hyderabad',
@@ -23,7 +23,6 @@ export const profile: AgentProfile = {
 export const DEMO_DELIVERY_CODE = '2468';
 
 export const SUPPORT_PHONE = '+914071234567';
-export const WEBSITE = 'https://kdcplus.in';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export function dayOffset(days: number, time?: string): string {
@@ -357,7 +356,7 @@ export const CMS: Record<string, { title: string; updated: string; sections: { h
       { heading: 'What we collect', body: 'Your name, mobile number, location while a booking is in progress, and the sample identifiers you scan. We do not collect contacts, photos or microphone audio.' },
       { heading: 'How patient data is handled', body: 'Patient names, addresses and phone numbers are shown only for bookings assigned to you and only while you need them. Calls to patients are bridged through KDC+ so neither side sees the other’s number.' },
       { heading: 'Retention', body: 'Booking and sample records are kept as required by laboratory regulations. Call logs are kept for 90 days for quality and safety review.' },
-      { heading: 'Your rights', body: 'You can ask for a copy of your data or request account deletion from Profile → Delete account, or by writing to privacy@kdcplus.in.' },
+      { heading: 'Your rights', body: 'You can ask for a copy of your data or request account deletion from Profile → Delete account, or by writing to support@kdcplus.com.' },
     ],
   },
   terms: {
