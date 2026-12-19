@@ -83,3 +83,13 @@ yarn-error.log
 *.p12
 *.pem
 keystore.properties
+
+# Android build output (Gradle makes it again for every release)
+*.aab
+*.apk
+/android/app/release/
+/android/app/src/main/assets/index.android.bundle
+
+# Database dumps hold personal data
+*.sql
+*.sql.gz
