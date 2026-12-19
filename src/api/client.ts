@@ -23,21 +23,10 @@ export { API_CONFIG };
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 const NETWORK = 'Something went wrong. Check your connection and try again.';
-/** True when the build talks to a backend on this computer (simulator, emulator or `adb reverse`). */
-export const isLocalApi = (url = API_CONFIG.baseUrl) => /^https?:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2)(:\d+)?(\/|$)/i.test(url);
 /** Live: the server answered but can't serve (a 5xx, or a page that isn't the API's JSON, e.g. the host's HTML 503). */
 export const UNAVAILABLE = 'KDC+ is temporarily unavailable. Please try again in a few minutes.';
 /** Live: the request never got an answer (no network, DNS, timeout) on the live API. */
 export const CANT_CONNECT = 'Can’t connect. Check your internet connection and try again.';
-/**
- * Live: the request never reached the server (no network, wrong address, timeout). Only a build
- * pointed at a local backend names the address and how to start it; agents on the live API never
- * see developer instructions or URLs.
- */
-const offlineMessage = () =>
-  isLocalApi()
-    ? `Can’t reach the KDC+ server at ${API_CONFIG.baseUrl}. Start the backend (npm run start:dev in KDC_backend); on an Android device, also run npm run api:reverse.`
-    : CANT_CONNECT;
 /** Live: the call failed because the device itself has no connection. */
 export const NO_INTERNET = 'You’re offline. Check your Wi‑Fi or mobile data and try again.';
 
@@ -222,7 +211,7 @@ export async function liveRequest<T = any>(method: Method, path: string, body?: 
     return { code: 1, message, data: res.json.data as T, status: res.status };
   } catch {
     // The device has no connection (NetInfo): say so plainly; otherwise the server is unreachable.
-    return { code: 1, message: isOffline() ? NO_INTERNET : offlineMessage(), status: 0 };
+    return { code: 1, message: isOffline() ? NO_INTERNET : CANT_CONNECT, status: 0 };
   }
 }
 

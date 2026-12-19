@@ -1,11 +1,13 @@
 /** Sign-in: the mobile field helpers, the agent ID + password login and the OTP screen's messages (demo backend). */
 import React from 'react';
+import { TextInput } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { LoginScreen, OtpScreen } from '../src/screens/auth';
 import { OtpInput } from '../src/components/ui/Inputs';
 import { Button } from '../src/components/ui/Button';
+import { Auth } from '../src/api/endpoints';
 import { mobileInput, mobileProblem } from '../src/utils/mobileInput';
 import { useSession } from '../src/store/session';
 import { DEMO_PASSWORD } from '../src/mock-data/seed';
@@ -92,6 +94,24 @@ describe('login screen (mobile number and password)', () => {
     expect(texts(tree)).toContain('Invalid mobile number or password');
     expect(field(tree, 'Password').props.value).toBe('');
     expect(useSession.getState().token).toBeNull();
+    act(() => tree.unmount());
+  });
+
+  it('takes exactly 10 digits: fewer never reach the server, an 11th is not entered', async () => {
+    useSession.setState({ token: null });
+    const login = jest.spyOn(Auth, 'login');
+    const tree = await mount('login');
+    await act(async () => field(tree, 'Password').props.onChangeText(DEMO_PASSWORD));
+    await act(async () => field(tree, 'Mobile number').props.onChangeText('987654321'));
+    await press(tree, 'Sign in');
+    expect(texts(tree)).toContain('Enter all 10 digits — 9 entered');
+    expect(login).not.toHaveBeenCalled();
+    // Typed on the phone's own text box: what it shows must drop the 11th digit too, not only the form's value.
+    const box = () => tree.root.findAllByType(TextInput).filter((n) => n.props.accessibilityLabel === 'Mobile number')[0];
+    await act(async () => box().props.onChangeText('9876543210'));
+    await act(async () => box().props.onChangeText('98765432109'));
+    expect(box().props.value).toBe('9876543210');
+    login.mockRestore();
     act(() => tree.unmount());
   });
 

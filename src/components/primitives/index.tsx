@@ -504,8 +504,7 @@ const announceFocus = () => setTimeout(() => fieldFocusListeners.forEach((reveal
 
 function FieldInput(props: any) {
   const { className, style, onChange, onChangeText, type, readOnly, onFocus, onBlur, value, defaultValue, rest, multiline } = props;
-  const [text, setText] = useState<string>(value ?? defaultValue ?? '');
-  useEffect(() => { if (value !== undefined) setText(value); }, [value]);
+  const [text, setText] = useState<string>(defaultValue ?? '');
   const parent = useContext(C);
   const [focused, setFocused] = useState(false);
   // autoFocus is applied a moment after mount: on Android a field inside a sheet that has just
@@ -536,7 +535,8 @@ function FieldInput(props: any) {
       editable={!readOnly}
       placeholderTextColor={p.placeholder ?? colors['ink-300']}
       pointerEvents={readOnly ? 'none' : undefined}
-      value={text}
+      // The caller's value as is: when it trims what was typed (an 11th digit), the field must show the trimmed text.
+      value={value ?? text}
       onChangeText={(v) => {
         setText(v);
         onChangeText?.(v);

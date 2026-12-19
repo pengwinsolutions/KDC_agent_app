@@ -2,7 +2,7 @@
 jest.mock('../src/api/config', () => ({ API_CONFIG: { useMock: false, baseUrl: 'https://api.test/api/v1', timeoutMs: 5000 } }));
 
 import { codeOf, idOf, NOT_REGISTERED, servicesOf, toBooking, toDelivery, tubeOf, type ApiBooking, type ApiDelivery } from '../src/api/live';
-import { adoptSession, API_CONFIG, endSession, isLocalApi, liveRequest, refreshSession, restoreSession, setSessionExpiredHandler, UNAVAILABLE, CANT_CONNECT } from '../src/api/client';
+import { adoptSession, endSession, liveRequest, refreshSession, restoreSession, setSessionExpiredHandler, UNAVAILABLE, CANT_CONNECT } from '../src/api/client';
 import { Auth, Bookings, Deliveries, Notifications, Profile } from '../src/api/endpoints';
 import { isPatientDone, patientSlots, patientsOf } from '../src/domain/rules';
 import { useSession } from '../src/store/session';
@@ -126,24 +126,11 @@ describe('client', () => {
     }
   });
 
-  it('names the address and how to start the backend only when the build points at a local backend', async () => {
-    const live = API_CONFIG.baseUrl;
-    try {
-      expect(isLocalApi('https://api.kdcplus.com/api/v1')).toBe(false);
-      for (const local of ['http://localhost:4000/api/v1', 'http://127.0.0.1:4000/api/v1', 'http://10.0.2.2:4000/api/v1']) {
-        expect(isLocalApi(local)).toBe(true);
-        API_CONFIG.baseUrl = local;
-        replies.push(() => new Error('Network request failed'));
-        expect(await liveRequest('GET', 'config/public', undefined, { auth: false })).toMatchObject({ code: 1, message: expect.stringContaining(`Can’t reach the KDC+ server at ${local}`) });
-      }
-      API_CONFIG.baseUrl = 'https://api.kdcplus.com/api/v1';
-      replies.push(() => new Error('Network request failed'));
-      const r = await liveRequest('GET', 'config/public', undefined, { auth: false });
-      expect(r.message).toBe(CANT_CONNECT);
-      expect(r.message).not.toMatch(/api:reverse|start:dev|localhost|https?:/);
-    } finally {
-      API_CONFIG.baseUrl = live;
-    }
+  it('never accepts a local or plain-http server, and says only “can’t connect” when the server isn’t reachable', async () => {
+    const { secureRemote } = jest.requireActual('../src/api/config');
+    for (const local of ['http://localhost:4000/api/v1', 'https://localhost/api/v1', 'http://10.0.2.2:4000/api/v1', 'http://api.kdcplus.com/api/v1']) expect(secureRemote(local)).toBe(false);
+    replies.push(() => new Error('Network request failed'));
+    expect((await liveRequest('GET', 'config/public', undefined, { auth: false })).message).toBe(CANT_CONNECT);
   });
 
   it('signs in: refresh token to the Keychain, access token in memory only', async () => {
