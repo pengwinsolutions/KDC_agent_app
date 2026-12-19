@@ -58,9 +58,9 @@ export const codeOf = (id: number | string) => (typeof id === 'string' && id.sta
 
 /** Tube types (backend) ↔ the colours the app shows. */
 const TUBES: Record<string, { color: string; name: string }> = {
-  EDTA: { color: 'lavender', name: 'EDTA (CBC, HbA1c)' },
+  EDTA: { color: 'lavender', name: 'EDTA whole blood' },
   SST: { color: 'yellow', name: 'Serum separator' },
-  FLU: { color: 'grey', name: 'Fluoride (glucose)' },
+  FLU: { color: 'grey', name: 'Fluoride' },
   CIT: { color: 'blue', name: 'Sodium citrate' },
   URN: { color: 'urine', name: 'Urine' },
 };
@@ -173,6 +173,8 @@ export const Auth = {
     return { code: 0, message: r.message, data: { token: r.data.accessToken } };
   },
   /** Agent ID (or mobile) and the password KDC+ operations set (agents can't change it). */
+  /** Can't sign in: ask operations for a new password (the same answer whether or not the number is registered). */
+  passwordHelp: (username: string): Promise<Envelope<{ message: string }>> => liveRequest('POST', 'auth/agent/password-help', { username: username.trim() }, { auth: false }),
   async login(username: string, password: string): Promise<Envelope<{ token: string }>> {
     const r = await liveRequest<{ accessToken: string; refreshToken: string }>('POST', 'auth/agent/login', { username: username.trim(), password }, { auth: false });
     if (r.code !== 0 || !r.data) return r as unknown as Envelope<{ token: string }>;

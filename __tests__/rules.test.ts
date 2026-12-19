@@ -74,7 +74,7 @@ describe('tubes', () => {
     expect(tubeColour('#123456')).toBe('#123456');
     expect(tubeColour('mystery')).toBe('#94A3B8');
     const slots = tubeSlots(seedBookings()[0]);
-    expect(slots.map((s) => s.name)).toEqual(['EDTA (CBC, HbA1c)', 'Serum separator', 'Fluoride (glucose)', 'Urine']);
+    expect(slots.map((s) => s.name)).toEqual(['EDTA whole blood', 'Serum separator', 'Fluoride', 'Urine']);
   });
   it('falls back to legacy plan colours', () => {
     const b = { ...seedBookings()[2], lab_samples: [], plan: { id: 1, plan_name: 'x', plan_tests: [{ id: 1, name: 't', tests_names: [], tests_colors: ['#EAB308', '#EAB308', '#DC2626'] }] } };

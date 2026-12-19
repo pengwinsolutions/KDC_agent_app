@@ -43,9 +43,9 @@ const LAB = { lab_name: 'KDC+ Central Lab, Banjara Hills', lab_code: 'KDC-CL-01'
 const tube = (id: number, sample_color: string, sample_code: string, sample_name: string): LabSample => ({
   id, sample_color, sample_code, sample_name, ...LAB,
 });
-const EDTA = tube(1, 'lavender', 'EDTA', 'EDTA (CBC, HbA1c)');
+const EDTA = tube(1, 'lavender', 'EDTA', 'EDTA whole blood');
 const SST = tube(2, 'yellow', 'SST', 'Serum separator');
-const FLU = tube(3, 'grey', 'FLU', 'Fluoride (glucose)');
+const FLU = tube(3, 'grey', 'FLU', 'Fluoride');
 const CIT = tube(4, 'blue', 'CIT', 'Sodium citrate');
 
 /* ----------------------------------------------------------------- Plans */

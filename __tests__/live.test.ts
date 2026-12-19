@@ -2,7 +2,7 @@
 jest.mock('../src/api/config', () => ({ API_CONFIG: { useMock: false, baseUrl: 'https://api.test/api/v1', timeoutMs: 5000 } }));
 
 import { codeOf, idOf, NOT_REGISTERED, servicesOf, toBooking, toDelivery, tubeOf, type ApiBooking, type ApiDelivery } from '../src/api/live';
-import { API_CONFIG, isLocalApi, liveRequest, refreshSession, restoreSession, setSessionExpiredHandler, UNAVAILABLE, CANT_CONNECT } from '../src/api/client';
+import { adoptSession, API_CONFIG, endSession, isLocalApi, liveRequest, refreshSession, restoreSession, setSessionExpiredHandler, UNAVAILABLE, CANT_CONNECT } from '../src/api/client';
 import { Auth, Bookings, Deliveries, Notifications, Profile } from '../src/api/endpoints';
 import { isPatientDone, patientSlots, patientsOf } from '../src/domain/rules';
 import { useSession } from '../src/store/session';
@@ -183,6 +183,7 @@ describe('client', () => {
     expect(await loadRefreshToken()).toBeNull();
 
     await saveRefreshToken('kdc_rt_live');
+    useSession.getState().ensureInstallId(); // not a fresh install
     replies.push(() => new Error('offline'));
     expect(await restoreSession()).toBe('offline');
     replies.push(() => ({ status: 503, body: { code: 0, message: 'Service temporarily unavailable' } }));
@@ -598,5 +599,45 @@ describe('public config', () => {
     expect(useAppConfig.getState()).toMatchObject({ supportPhone: '+911800000000', otpLength: 6, cashEnabled: true, upiEnabled: false, loaded: true });
     await useAppConfig.getState().load(); // once per launch
     expect(calls.filter((c) => c.url.includes('config/public'))).toHaveLength(2);
+  });
+});
+
+describe('signing out', () => {
+  it('forgets both tokens before any network answer, then tells the server', async () => {
+    await adoptSession({ accessToken: 'a1', refreshToken: 'r1' });
+    let leftWith: string | null = null;
+    let release = () => {};
+    const done = endSession(() => {
+      leftWith = useSession.getState().token; // leaving the account still has the session
+      return new Promise<void>((r) => (release = r));
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(leftWith).toBe('a1');
+    expect(useSession.getState().token).toBeNull();
+    expect(await loadRefreshToken()).toBeNull();
+    expect(calls).toHaveLength(0);
+    replies = [() => ok(null)];
+    release();
+    await done;
+    expect(calls[0].url).toMatch(/auth\/logout$/);
+    expect(calls[0].init.headers).toMatchObject({ Authorization: 'Bearer a1' });
+  });
+
+  it('a refresh that was on its way does not bring the session back', async () => {
+    await adoptSession({ accessToken: 'a1', refreshToken: 'r1' });
+    (globalThis as any).fetch = jest.fn(async (url: string) => {
+      if (url.endsWith('auth/refresh')) await endSession();
+      return { status: 200, json: async () => ({ code: 1, data: { accessToken: 'a2', refreshToken: 'r2' } }) } as Response;
+    });
+    expect(await refreshSession()).toBeNull();
+    expect(await loadRefreshToken()).toBeNull();
+    expect(useSession.getState().token).toBeNull();
+  });
+
+  it('iPhone: a reinstalled app ignores the token the deleted one left in the Keychain', async () => {
+    await saveRefreshToken('left-behind');
+    useSession.setState({ installId: null });
+    expect(await restoreSession()).toBe('signed-out');
+    expect(calls).toHaveLength(0);
   });
 });

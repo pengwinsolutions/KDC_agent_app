@@ -178,7 +178,7 @@ export function TestDetailsScreen() {
             </Div>
             <Div className="flex-row items-center gap-1.5">
               <FlaskConical className="h-[14px] w-[14px] text-ink-400" strokeWidth={2.2} />
-              <Span className="text-body-sm text-ink-600">{testCount(booking)} tests</Span>
+              <Span className="text-body-sm text-ink-600">{testCount(booking)} test{testCount(booking) === 1 ? '' : 's'}</Span>
             </Div>
           </Div>
           <Div className="mt-3.5 flex-row items-center gap-3 rounded-tile bg-ink-50 p-3">
@@ -387,7 +387,7 @@ function AddPatientSheet({ visible, booking, onClose, onAdded }: { visible: bool
         <SheetField label="Full name" required error={errors.name}>
           <TextField value={name} onChangeText={setName} placeholder="As on ID" className={fieldCls(errors.name)} />
         </SheetField>
-        <SheetField label="Patient mobile" hint="Reports for this patient go here. Leave blank to use the booking owner’s number." error={errors.mobile}>
+        <SheetField label="Patient mobile" hint="For our records. The report goes to the person who booked." error={errors.mobile}>
           <TextField value={mobile} keyboardType="number-pad" maxLength={MOBILE_FIELD_MAX} onChangeText={(v: string) => setMobile(mobileInput(v))} placeholder="Optional" className={fieldCls(errors.mobile)} />
         </SheetField>
         <Div className="flex-row gap-3">

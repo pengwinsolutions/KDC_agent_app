@@ -35,7 +35,6 @@ export function AgentMark({ small = false }: { small?: boolean }) {
 export function SplashScreen() {
   const nav = useNav();
   useEffect(() => {
-    useSession.getState().ensureInstallId();
     if (isDevLaunch()) return;
     let alive = true;
     const started = Date.now();
@@ -44,6 +43,8 @@ export function SplashScreen() {
     restoreSession()
       .catch(() => 'signed-out' as const)
       .then((state) => {
+        // After restoreSession, which reads a missing id as a fresh install.
+        useSession.getState().ensureInstallId();
         const wait = Math.max(0, (state === 'signed-out' ? 2000 : 900) - (Date.now() - started));
         setTimeout(() => alive && nav.resetTo(state === 'signed-out' ? 'login' : 'home'), wait);
       });
@@ -118,7 +119,22 @@ export function LoginScreen() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [helpBusy, setHelpBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const support = useAppConfig((c) => c.supportPhone);
+
+  // Agents can't reset their own password: this asks KDC+ operations to do it.
+  const askForPassword = async () => {
+    if (helpBusy) return;
+    const problem = mobileProblem(mobile);
+    if (problem) return setError('Enter your mobile number above, then tap “Forgot password?”');
+    setError(null);
+    setHelpBusy(true);
+    const res = await Auth.passwordHelp(mobile);
+    setHelpBusy(false);
+    if (res.code === 0) setNotice(res.data?.message || 'Request sent. KDC+ operations will reset your password and contact you.');
+    else setError(res.message || 'Couldn’t send the request. Please call KDC+ operations.');
+  };
 
   const submit = async () => {
     if (busy) return;
@@ -154,8 +170,12 @@ export function LoginScreen() {
         <LoginField label="Mobile number" icon={Phone} mobile value={mobile} onChange={(v) => { setMobile(mobileInput(v)); setError(null); }} placeholder="10-digit mobile" error={Boolean(error)} />
         <LoginField label="Password" icon={Lock} value={password} onChange={(v) => { setPassword(v); setError(null); }} placeholder="Your password" secret error={Boolean(error)} onSubmit={submit} />
         {error && <P className="mt-2 text-caption text-critical-600" accessibilityLiveRegion="polite">{error}</P>}
+        {notice && !error ? <P className="mt-2 text-caption text-vital-700" accessibilityLiveRegion="polite">{notice}</P> : null}
+        <Btn onPress={askForPassword} disabled={helpBusy} accessibilityRole="button" className="tap mt-2 self-end py-1">
+          <Span className="text-body-sm font-semibold text-brand-600">{helpBusy ? 'Sending…' : 'Forgot password?'}</Span>
+        </Btn>
 
-        <Div className="mt-6">
+        <Div className="mt-4">
           <Button onClick={submit} loading={busy}>
             {busy ? 'Signing in...' : 'Sign in'}
           </Button>
@@ -165,9 +185,9 @@ export function LoginScreen() {
           <Div className="flex-row items-start gap-3">
             <Info className="mt-[1px] h-[16px] w-[16px] shrink-0 text-ink-500" strokeWidth={2.1} />
             <Div className="min-w-0 flex-1">
-              <P className="text-body-sm font-bold text-ink-900">Forgot your password or new here?</P>
+              <P className="text-body-sm font-bold text-ink-900">New here or locked out?</P>
               <P className="mt-0.5 text-body-sm leading-[19px] text-ink-600">
-                KDC+ operations registers agents and resets passwords{support ? ': call ' : '.'}
+                Only KDC+ operations registers agents and sets passwords{support ? ': call ' : '.'}
                 {support ? (
                   <Span className="font-semibold text-brand-600" accessibilityRole="link" onPress={() => Linking.openURL(`tel:${support}`)}>{support}</Span>
                 ) : null}

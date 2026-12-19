@@ -10,6 +10,7 @@
  *   refreshed once (one refresh at a time, the rotated refresh token saved back to
  *   the Keychain), and a session that can't be refreshed signs the agent out once.
  */
+import { Platform } from 'react-native';
 import type { Envelope } from '../domain/types';
 import { handle as mockHandle } from './mockServer';
 import { useSession } from '../store/session';
@@ -130,6 +131,8 @@ export function refreshSession(): Promise<string | null> {
       if (!refreshToken) return null;
       const { status, json } = await http<{ accessToken: string; refreshToken: string }>('POST', 'auth/refresh', { refreshToken }, null);
       if (status === 200 && json?.data) {
+        // Signed out while this was on its way: don't bring the session back.
+        if ((await loadRefreshToken()) !== refreshToken) return null;
         await saveRefreshToken(json.data.refreshToken);
         useSession.getState().setToken(json.data.accessToken);
         return json.data.accessToken;
@@ -147,6 +150,8 @@ export function refreshSession(): Promise<string | null> {
 /** On launch: an access token from the Keychain's refresh token, if the agent was signed in. Demo: the stored token. */
 export async function restoreSession(): Promise<'signed-in' | 'signed-out' | 'offline'> {
   if (API_CONFIG.useMock) return useSession.getState().token ? 'signed-in' : 'signed-out';
+  // iOS keeps the Keychain when an app is deleted: a reinstalled app starts signed out.
+  if (!useSession.getState().installId && Platform.OS === 'ios') await clearRefreshToken();
   try {
     const token = await refreshSession();
     if (token) {
@@ -167,12 +172,19 @@ export async function adoptSession(pair: { accessToken: string; refreshToken: st
   rearmLogout();
 }
 
-/** Signs out on the server, then forgets both tokens. */
-export async function endSession() {
+/**
+ * Sign-out: forgets both tokens before any network call, so closing the app midway can't leave a
+ * session to restore. Then this phone leaves the account (`leave`, which reads the token as it
+ * starts) and the session ends on the server.
+ */
+export async function endSession(leave: () => Promise<void> = async () => undefined) {
   const token = useSession.getState().token;
-  if (!API_CONFIG.useMock && token) await http('POST', 'auth/logout', {}, token).catch(() => undefined);
+  const left = leave().catch(() => undefined);
+  logoutArmed = false; // late answers don't announce "session expired"
   useSession.getState().clearToken();
   await clearRefreshToken();
+  await left;
+  if (!API_CONFIG.useMock && token) await http('POST', 'auth/logout', {}, token).catch(() => undefined);
 }
 
 const firstFieldError = (errors?: Record<string, string[]> | null) => (errors ? Object.values(errors)[0]?.[0] : undefined);

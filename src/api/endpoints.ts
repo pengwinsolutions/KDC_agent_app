@@ -12,6 +12,7 @@ const demo = {
     sendOtp: (mobile: string) => api.post('auth/user/otp/send', { mobile, type: 'AGENT' }),
     verifyOtp: (mobile: string, otp: string) => api.post<{ token: string }>('auth/user/otp/verify', { mobile, otp, type: 'AGENT' }),
     login: (username: string, password: string) => api.post<{ token: string }>('auth/user/login', { username, password }),
+    passwordHelp: (username: string) => api.post<{ message: string }>('auth/user/password-help', { username }),
   },
   Profile: {
     get: () => api.get<AgentProfile>('secure/profile'),

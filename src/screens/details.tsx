@@ -169,7 +169,7 @@ export function BookingDetailsScreen() {
         <Card elevation="tile">
           <P className="text-caption font-semibold uppercase tracking-[.08em] text-ink-400">Plan</P>
           <P className="mt-1.5 text-title-sm text-ink-900">{b.plan_name}</P>
-          <P className="mt-0.5 text-body-sm text-ink-500">{b.plan.plan_tests.length} tests · {rupee(b.amount)}</P>
+          <P className="mt-0.5 text-body-sm text-ink-500">{b.plan.plan_tests.length} test{b.plan.plan_tests.length === 1 ? '' : 's'} · {rupee(b.amount)}</P>
         </Card>
 
         {/* Customer */}

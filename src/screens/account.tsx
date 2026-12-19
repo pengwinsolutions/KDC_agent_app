@@ -6,7 +6,7 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { Btn, Div, P, Span, TextField } from '../components/primitives/index';
 import {
   Bell, CalendarDays, CircleAlert, ClipboardCheck, CreditCard, FileText, FlaskConical,
-  Headphones, History, Inbox, LifeBuoy, LogOut, Megaphone, Package, Phone, Plus, Receipt, RefreshCw, Send, ShieldCheck, TestTubes, Trash2, Wallet, X,
+  Headphones, History, Inbox, LifeBuoy, Lock, LogOut, Megaphone, Package, Phone, Plus, Receipt, RefreshCw, Send, ShieldCheck, TestTubes, Trash2, Wallet, X,
 } from '../components/primitives/icons';
 import { Screen } from '../components/ui/Screen';
 import { ScreenHeader } from '../components/ui/Nav';
@@ -22,7 +22,7 @@ import { ConfirmDialog, Grid, useColumns } from '../components/agent';
 import { useNav, useParams } from '../navigation/navigation';
 import { useFocusFetch } from '../hooks/useFocusFetch';
 import { useMorePages } from '../hooks/useMorePages';
-import { Cms, Deliveries, Help, Notifications, Profile, Bookings, HISTORY_PAGE, LIVE } from '../api/endpoints';
+import { Auth, Cms, Deliveries, Help, Notifications, Profile, Bookings, HISTORY_PAGE, LIVE } from '../api/endpoints';
 import { resetMockDb } from '../api/mockServer';
 import { endSession } from '../api/client';
 import { useSession } from '../store/session';
@@ -102,9 +102,7 @@ export function ProfileScreen() {
   const signOut = () => {
     // This phone leaves the account first (that needs the session), then the session ends. Neither may
     // throw unhandled; the next agent on this phone starts with none of this one's visit state.
-    stopPush()
-      .catch(() => undefined)
-      .finally(() => endSession().catch(() => undefined));
+    endSession(stopPush).catch(() => undefined);
     resetCollectionState();
     nav.resetTo('login');
   };
@@ -128,6 +126,13 @@ export function ProfileScreen() {
       return;
     }
     setConfirm(null);
+  };
+
+  const askForPassword = async () => {
+    const id = me?.mobile || me?.agent_code;
+    if (!id) return;
+    const r = await Auth.passwordHelp(id);
+    showToast(r.code === 0 ? 'Request sent. KDC+ operations will reset your password and contact you.' : r.message || 'Couldn’t send the request', r.code === 0 ? 'success' : 'critical');
   };
 
   const initials = (me?.name ?? 'KDC').split(' ').map((w) => w[0]).slice(0, 2).join('');
@@ -208,6 +213,12 @@ export function ProfileScreen() {
             title={me?.mobile ? `Username: +91 ${me.mobile}` : 'Username'}
             subtitle="Your name, number and password are set by KDC+ operations. Tap to ask for a change."
             onClick={() => nav.navigate('help')}
+          />
+          <ListRow
+            icon={<Lock className="h-[18px] w-[18px]" strokeWidth={2.1} />}
+            title="Need a new password?"
+            subtitle="Ask KDC+ operations to reset it"
+            onClick={() => void askForPassword()}
             last
           />
         </Group>
@@ -261,7 +272,7 @@ export function ProfileScreen() {
         title={confirm === 'logout' ? 'Log out?' : confirm === 'delete' ? 'Delete your account?' : 'Reset demo data?'}
         message={
           confirm === 'logout'
-            ? 'You’ll need an OTP to sign in again.'
+            ? 'You’ll need your mobile number and password to sign in again.'
             : confirm === 'delete'
               ? 'KDC+ operations will close your agent account. This can’t be undone.'
               : 'All bookings and notifications go back to the original sample data.'
@@ -708,7 +719,7 @@ export function TicketsScreen() {
           </Div>
         ) : (
           list.map((t) => (
-            <Btn key={t.id} onPress={() => nav.navigate('ticket', { params: { code: t.id } })} className="tap rounded-tile bg-white p-3.5 text-left shadow-tile">
+            <Btn key={t.id} onPress={() => nav.navigate('ticket', { params: { code: t.id } })} className="tap w-full rounded-tile bg-white p-3.5 text-left shadow-tile">
               <Div className="flex-row items-start justify-between gap-3">
                 <P className="min-w-0 flex-1 text-body font-semibold text-ink-900">{t.subject}</P>
                 <StatusBadge tone={TICKET_TONE[t.status] ?? 'neutral'}>{t.statusText}</StatusBadge>

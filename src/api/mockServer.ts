@@ -119,6 +119,7 @@ export async function handle(method: 'GET' | 'POST', path: string, body: any, to
     if (String(body?.mobile) !== AGENT_MOBILE) return fail('Agent not registered');
     return String(body?.otp) === DEMO_OTP ? ok({ token: `kdc-agent-${Date.now()}` }) : fail('Invalid Otp.');
   }
+  if (p === 'auth/user/password-help') return ok({ message: 'Request sent. If this number belongs to a KDC+ agent, operations will reset the password and contact them.' });
   if (p === 'auth/user/login') {
     const known = [AGENT_MOBILE, 'KDC-AG-0142'].includes(String(body?.username).trim().toUpperCase());
     return known && body?.password === DEMO_PASSWORD ? ok({ token: `kdc-agent-${Date.now()}` }) : fail('Invalid mobile number or password');

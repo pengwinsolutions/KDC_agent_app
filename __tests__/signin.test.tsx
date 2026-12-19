@@ -104,6 +104,25 @@ describe('login screen (mobile number and password)', () => {
     expect(useSession.getState().token).toMatch(/^kdc-agent-/);
     act(() => tree.unmount());
   });
+
+  it('“Forgot password?” asks operations for a new one (agents can’t change it themselves)', async () => {
+    useSession.setState({ token: null });
+    const tree = await mount('login');
+    const forgot = async () => {
+      const [b] = tree.root.findAll((n) => typeof n.props.onPress === 'function' && n.findAll((c) => c.props.children === 'Forgot password?').length > 0);
+      await act(async () => {
+        b.props.onPress();
+        await new Promise<void>((r) => setTimeout(r, 800));
+      });
+    };
+    await forgot();
+    expect(texts(tree)).toContain('Enter your mobile number above');
+    await act(async () => field(tree, 'Mobile number').props.onChangeText('9876543210'));
+    await forgot();
+    expect(texts(tree)).toContain('Request sent');
+    expect(useSession.getState().token).toBeNull();
+    act(() => tree.unmount());
+  });
 });
 
 describe('OTP screen', () => {
